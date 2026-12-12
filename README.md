@@ -1,92 +1,348 @@
 # ESP Hole v2
 
-Bloqueador de anúncios por DNS para ESP32, no estilo Pi-hole, feito do zero em ESP-IDF para caber
-e voar num ESP32-WROOM-32 de 4 MB sem PSRAM, com display OLED e botão.
+**Bloqueador de anúncios e rastreadores por DNS para ESP32: um "Pi-hole de bolso" que custa uns trocados e consome menos de 1 W.**
 
-- Atende várias consultas ao mesmo tempo, no núcleo 1, sem travar (até 32 em andamento).
-- Lista com cerca de 520 mil domínios num filtro bloom de ~2 MB lido direto da flash (checagem em microssegundos).
-- Cache das respostas na RAM (64 KB por padrão).
-- Se a internet cair, responde SERVFAIL em menos de 1 s, e o celular ou PC tenta outro DNS sem travar.
-- Painel web em português, portal de configuração do Wi‑Fi e atualização de firmware pelo navegador.
-- OLED 128×64 com 3 telas e descanso; botão BOOT com atalhos.
+Escrito do zero em ESP-IDF, cabe num ESP32-WROOM-32 comum (4 MB de flash, sem PSRAM). Bloqueia cerca de **520 mil domínios**, atende várias consultas ao mesmo tempo e tem painel web em português, display OLED e atalhos no botão da placa.
+
+> *English summary:* DNS-based ad/tracker blocker for a plain ESP32-WROOM-32 (4 MB, no PSRAM), written from scratch on ESP-IDF. ~520k blocked domains in a 2 MB memory-mapped Bloom filter, concurrent async forwarding, RAM cache, web dashboard and captive setup portal, OTA updates, optional SSD1306 OLED and BOOT-button shortcuts. UI and docs are in Brazilian Portuguese.
+
+---
+
+## Sumário
+
+- [Por que](#por-que)
+- [Recursos](#recursos)
+- [Números medidos](#números-medidos)
+- [Hardware](#hardware)
+- [Instalação](#instalação)
+- [Primeira configuração](#primeira-configuração)
+- [Usando no dia a dia](#usando-no-dia-a-dia)
+- [Lista de bloqueio](#lista-de-bloqueio)
+- [API HTTP](#api-http)
+- [Como funciona por dentro](#como-funciona-por-dentro)
+- [Estrutura do projeto](#estrutura-do-projeto)
+- [Desenvolvimento e testes](#desenvolvimento-e-testes)
+- [Segurança](#segurança)
+- [Problemas comuns](#problemas-comuns)
+- [Limitações](#limitações)
+- [Créditos](#créditos)
+
+---
+
+## Por que
+
+Um Pi-hole precisa de um Raspberry Pi, cartão SD e manutenção. Um ESP32 custa bem menos, liga direto numa porta USB e só faz uma coisa. O desafio é caber nele: 520 KB de RAM e 4 MB de flash para o firmware, a lista e as configurações.
+
+A primeira versão deste projeto atendia uma consulta por vez e travava esperando a internet. Os aparelhos percebiam a demora e trocavam para o DNS secundário, e os anúncios voltavam. O v2 foi reescrito para nunca ser o gargalo da rede, e se algo der errado ele responde rápido com erro em vez de deixar o aparelho esperando.
+
+## Recursos
+
+**DNS**
+- Bloqueio por nome e por **domínio pai**: bloquear `ads.exemplo.com` também pega `x.ads.exemplo.com`.
+- Resposta bloqueada é `0.0.0.0` para A e `::` para AAAA; outros tipos recebem resposta vazia. Navegadores desistem na hora, sem esperar timeout.
+- Encaminhamento **assíncrono**: até 32 consultas em andamento ao mesmo tempo, num núcleo dedicado.
+- **Cache** das respostas na RAM, respeitando o TTL (entre 30 s e 1 h).
+- Dois DNS externos (upstreams) com **troca automática** depois de 3 falhas seguidas e volta ao principal a cada 60 s.
+- Se a internet cair, o aparelho recebe **SERVFAIL em menos de 1 s**.
+- Suporte a EDNS(0): a consulta segue intacta para o upstream.
+
+**Listas**
+- Lista principal com cerca de 520 mil domínios, gerada a partir de listas públicas (AdGuard, HaGeZi, EasyList e outras).
+- Listas próprias: bloquear, liberar e redirecionar nomes (ex.: `nas.casa → 192.168.0.10`), com curinga `*.dominio`.
+
+**Painel e operação**
+- Painel web em português:
+  - consultas e bloqueios das últimas 24 h, gráfico por hora;
+  - mais consultados e mais bloqueados, com botões *Bloquear* e *Liberar*;
+  - consultas recentes;
+  - pausa do bloqueio por 5 min, 30 min ou 1 h.
+- **Portal cativo** para configurar o Wi‑Fi pelo celular, com busca de redes e IP fixo opcional.
+- **Atualização de firmware pelo navegador**, com volta automática para a versão anterior se a nova não funcionar.
+- Troca da lista de bloqueio pelo navegador, sem regravar o firmware.
+- Estatísticas salvas a cada 15 min e restauradas no boot.
+
+**Hardware**
+- OLED SSD1306 opcional, com 3 telas que alternam e descanso de tela.
+- Botão BOOT: clique, clique duplo, segurar 3 s ou 10 s (veja [Botões](#botões)).
+
+## Números medidos
+
+Medidos num ESP32-D0WD-V3 a 240 MHz, com o firmware `2.0.0` e a lista completa.
+
+| Métrica | Valor |
+|---|---|
+| Checagem na lista (520 mil domínios) | **13,7 µs** por consulta |
+| Resposta vinda do cache, medida pelo Wi‑Fi | 5–6 ms |
+| Tamanho do firmware | 664 KB (de 960 KB disponíveis) |
+| RAM livre depois do boot | ~120 KB |
+| Taxa de falso positivo da lista | < 0,001 % (estimada) |
+| Tempo até SERVFAIL com a internet fora | ~950 ms (2 tentativas de 450 ms) |
+
+> Vazão sob carga pesada (100+ consultas/s) ainda está sendo ajustada. O uso doméstico fica bem abaixo disso, mas confira as [issues](https://github.com/viniciuswerneck/esphole/issues) antes de usar numa rede grande.
 
 ## Hardware
 
-| Peça | Ligação |
+| Peça | Observação |
 |---|---|
-| ESP32 DevKit (WROOM-32, 4 MB) | USB (CP2102), `/dev/ttyUSB0` |
-| OLED SSD1306 128×64 I²C (opcional) | SDA → GPIO21, SCL → GPIO22, endereço 0x3C |
-| Botão BOOT (já na placa) | GPIO0 |
+| ESP32 DevKit com **ESP32-WROOM-32, 4 MB** | Qualquer placa "ESP32 DevKit V1" serve |
+| Cabo USB de dados | O conversor costuma ser CP2102 ou CH340 |
+| Display **OLED SSD1306 128×64 I²C** (opcional) | SDA → **GPIO21**, SCL → **GPIO22**, VCC → 3V3, GND → GND (endereço 0x3C) |
 
-## Gravar
+Os botões já vêm na placa: **BOOT** fica no GPIO0, e **EN** é o reset. O firmware não usa o LED, porque a maioria das placas só tem o LED de energia.
 
-Requer [PlatformIO](https://platformio.org/) (`pio`).
+## Instalação
+
+### 1. Pré-requisitos
+
+- [PlatformIO](https://platformio.org/install/cli) (`pio`); o PlatformIO baixa sozinho o ESP-IDF e o compilador.
+- Python 3, só com a biblioteca padrão, para gerar a lista.
+- No Linux, seu usuário precisa estar no grupo `dialout` para acessar a porta serial.
+
+### 2. Baixar
 
 ```bash
-cp src/secrets.example.h src/secrets.h   # e troque a senha padrão da rede de configuração
+git clone https://github.com/viniciuswerneck/esphole.git
+cd esphole
+```
+
+A senha padrão da rede de configuração (e do painel, até você definir outra) é **`esphole123`**. Para usar uma senha sua já de fábrica, que não vai para o git:
+
+```bash
+cp src/secrets.example.h src/secrets.h   # edite e troque esphole123 (mínimo 8 caracteres)
+```
+
+Ou deixe a padrão e defina uma **senha do painel** no portal, na primeira configuração. Recomendado: qualquer pessoa que leu este README conhece a senha padrão.
+
+### 3. Gravar o firmware
+
+```bash
 pio run -e esp32 -t upload
-python3 tools/build_bloom.py --out bloom.bin
-esptool.py --port /dev/ttyUSB0 write_flash 0x200000 bloom.bin
 ```
 
-A lista também pode ser enviada depois pelo painel: **Sistema → Trocar lista de bloqueio**.
+A porta padrão é `/dev/ttyUSB0`; para mudar, edite `upload_port` em `platformio.ini`. Na primeira compilação o PlatformIO baixa o ESP-IDF, o que leva alguns minutos.
 
-Testes da lógica, que rodam no PC:
+### 4. Gerar e gravar a lista de bloqueio
 
 ```bash
-pio test -e native
+python3 tools/build_bloom.py --out bloom.bin
+pio pkg exec -p tool-esptoolpy -- esptool.py --chip esp32 --port /dev/ttyUSB0 write_flash 0x200000 bloom.bin
 ```
 
-## Configurar
+O gerador baixa as listas, remove duplicatas e mostra quantos domínios entraram. Também dá para enviar o `bloom.bin` depois pelo painel, em **Sistema → Trocar lista de bloqueio**.
 
-1. Na primeira vez, o ESP cria a rede **ESP-Hole-Setup** (com a senha do `secrets.h`). Conecte nela e o portal abre sozinho; se não abrir, acesse http://192.168.4.1.
-2. Escolha a sua rede Wi‑Fi, a senha e, de preferência, um **IP fixo** (ex.: 192.168.0.200).
-3. No roteador, coloque esse IP como **DNS primário** no DHCP. Para não ficar sem internet se o ESP desligar, deixe um DNS secundário de bloqueio, como o AdGuard `94.140.14.14`.
+Sem lista, o ESP Hole funciona só como repassador com cache, e o painel e o OLED mostram "Lista ausente".
 
-O painel fica em `http://IP-do-ESP/`. Para ver, não precisa de senha. Para mudar qualquer coisa, entre com o usuário `admin` e a senha do painel, que é a da rede de configuração se você não definir outra.
+## Primeira configuração
 
-## Botões
+1. Ligue o ESP. Sem Wi‑Fi salvo, ele cria a rede **`ESP-Hole-Setup`**, senha **`esphole123`** (ou a do seu `secrets.h`); o OLED mostra o nome e a senha.
+2. Conecte o celular nessa rede. O portal abre sozinho; se não abrir, acesse **http://192.168.4.1**.
+3. Escolha a sua rede, digite a senha, **defina uma senha do painel** e **marque "IP fixo"**, por exemplo IP `192.168.0.200`, máscara `255.255.255.0` e gateway `192.168.0.1` (o IP do seu roteador).
+4. Salve. O ESP reinicia e entra na rede; o OLED mostra o IP.
+5. No **roteador**, nas configurações de DHCP/LAN, coloque o IP do ESP como **DNS primário**.
+
+> **Dica:** como DNS secundário, use um que também bloqueie anúncios, como o AdGuard DNS (`94.140.14.14`). Assim a rede continua funcionando se o ESP for desligado. Com um secundário comum, como o do provedor ou o 8.8.8.8, alguns aparelhos usam o secundário de vez em quando e mostram anúncios.
+
+Os aparelhos passam a usar o ESP Hole quando renovarem o DHCP: reconecte o Wi‑Fi ou espere algumas horas.
+
+## Usando no dia a dia
+
+### Painel
+
+Abra `http://IP-do-ESP/` no navegador. Ver as informações não pede senha. Mudar qualquer coisa pede:
+
+- **Usuário:** `admin`
+- **Senha:** a do painel, se você definiu uma; senão, a da rede de configuração (`esphole123` ou a do seu `secrets.h`).
+
+### Botões
 
 | Ação | O que faz |
 |---|---|
-| Clique no BOOT | troca a tela do OLED (se estiver apagado, só acende) |
-| Clique duplo no BOOT | pausa o bloqueio por 5 min, ou reativa |
-| Segurar BOOT 3 s | tela de sistema (IP, tempo ligado, memória, versão) |
-| Segurar BOOT 10 s | apaga o Wi‑Fi e volta ao modo de configuração (soltar antes cancela) |
-| EN 3 vezes em menos de 5 s | também entra no modo de configuração |
+| Clique no **BOOT** | Próxima tela do OLED; se o display estiver apagado, só acende |
+| Clique duplo no **BOOT** | Pausa o bloqueio por 5 min, ou reativa se já estiver pausado |
+| Segurar **BOOT** por 3 s | Tela de sistema: IP, tempo ligado, memória, versão e upstream |
+| Segurar **BOOT** por 10 s | Contagem regressiva, depois apaga o Wi‑Fi e volta ao modo de configuração (soltar antes cancela) |
+| Apertar **EN** 3 vezes em menos de 5 s | Abre o portal de configuração por 10 min, sem apagar o Wi‑Fi salvo e sem parar o DNS |
 
-O OLED apaga depois de 10 min sem uso e acende sozinho por 30 s se o Wi‑Fi ou a internet caírem.
+### OLED
 
-## Listas próprias
+As telas alternam a cada 5 s:
+1. Status ("Ativo", "Pausado", "Sem internet"…) e IP.
+2. Consultas e bloqueios das últimas 24 h, com porcentagem e consultas por segundo.
+3. Último domínio bloqueado.
 
-No painel, em **Minhas listas**, use uma regra por linha:
+O display apaga depois de 10 min sem uso, para não marcar a tela, e acende sozinho por 30 s se o Wi‑Fi ou a internet caírem.
 
+### Listas próprias
+
+No painel, em **Minhas listas**, escreva uma regra por linha:
+
+```text
+B rastreador.exemplo.com      bloqueia só esse nome
+B *.anuncios.exemplo.com      bloqueia o domínio e todos os subdomínios
+W *.site-que-quebrou.com      libera (vale mais que qualquer bloqueio)
+R nas.casa,192.168.0.10       responde esse IP (DNS local)
 ```
-B rastreador.com          bloqueia
-W *.site-quebrado.com     libera (com subdomínios)
-R nas.casa,192.168.0.10   responde esse IP
+
+Também dá para usar os botões **Bloquear** e **Liberar** nas tabelas do painel. Limites: 2000 regras de bloqueio, 2000 de liberação e 200 redirecionamentos.
+
+## Lista de bloqueio
+
+`tools/build_bloom.py` gera o arquivo `bloom.bin`, um filtro bloom de 1984 KB com cabeçalho e CRC32.
+
+```bash
+python3 tools/build_bloom.py --out bloom.bin                      # fontes padrão
+python3 tools/build_bloom.py --sources minhas-urls.txt --out bloom.bin
+python3 tools/build_bloom.py --extra meus-dominios.txt --out bloom.bin
+python3 tools/build_bloom.py --domains ads.exemplo.com --out teste.bin   # teste rápido
 ```
 
-## Como funciona
+- O gerador aceita listas no formato hosts (`0.0.0.0 dominio`), domínios simples e regras de domínio do AdBlock (`||dominio^`).
+- Ignora regras cosméticas (`site.com##.anuncio`) e regras com escopo (`$domain=`, `~`, `badfilter`…), que bloqueariam sites legítimos inteiros.
+- Se uma fonte estiver fora do ar, as outras continuam.
+- As listas são baixadas por você e não vêm neste repositório. Elas têm licenças próprias; veja o site de cada uma.
 
-```
-consulta → liberados? → redirecionamentos → bloqueados / bloom (nome e domínios pais)
-         → cache → encaminha ao upstream (2 tentativas de 450 ms; troca de upstream após 3 falhas)
-```
+Fontes padrão: EasyList; Peter Lowe; Perflyst Android tracking; RPiList Win10 telemetry; e os filtros 1, 2, 4, 7, 11, 18, 30, 48 e 55 do [AdGuard HostlistsRegistry](https://github.com/AdguardTeam/HostlistsRegistry), que incluem AdGuard DNS, HaGeZi Pro e Phishing Army.
 
-| Partição | Tamanho | Uso |
+## API HTTP
+
+Toda escrita exige **HTTP Basic** (`admin:senha`) **e** o cabeçalho `X-ESPHole: 1`. O cabeçalho é uma proteção contra outros sites que tentem mudar o seu ESP pelo seu navegador.
+
+| Método e rota | Senha | Descrição |
 |---|---|---|
-| ota_0 / ota_1 | 960 KB cada | firmware (atualização pelo painel) |
-| bloom | 1984 KB | lista de bloqueio (`tools/build_bloom.py`) |
-| lists | 64 KB | listas próprias em texto |
-| nvs | 24 KB | Wi‑Fi, configurações e estatísticas (gravadas a cada 15 min) |
+| `GET /api/stats` | não | Status, contadores, 24 h por hora, tops e configurações (sem senhas) |
+| `GET /api/recent` | não | Últimas 50 consultas |
+| `GET /api/lists` | não | Listas próprias, em texto |
+| `PUT /api/lists` | sim | Substitui as listas próprias (texto, máximo 64 KB) |
+| `POST /api/pause?min=N` | sim | Pausa por N minutos (`0` reativa) |
+| `POST /api/settings` | sim | Rede, upstreams, cache e senha (form-urlencoded); reinicia |
+| `POST /api/ota` | sim | Envia `firmware.bin`; reinicia na nova versão |
+| `POST /api/bloom` | sim | Envia `bloom.bin` |
+| `POST /api/reboot` | sim | Reinicia |
+| `GET /api/scan`, `POST /api/setup` | não | Só no modo de configuração e só para quem está na rede `ESP-Hole-Setup` |
 
-## Ferramentas
+Exemplos:
 
-- `tools/build_bloom.py`: baixa as listas públicas e gera o `bloom.bin`.
-- `tools/dnsbench.py --server IP --qps 200 --seconds 30`: teste de carga e latência.
-- `tools/vectors.py`: gera os vetores que garantem que o Python e o firmware calculam o mesmo hash.
+```bash
+ESP=192.168.0.200
+curl -s http://$ESP/api/stats | python3 -m json.tool
+curl -u admin -H 'X-ESPHole: 1' -X POST "http://$ESP/api/pause?min=30"
+curl -u admin -H 'X-ESPHole: 1' --data-binary @.pio/build/esp32/firmware.bin http://$ESP/api/ota
+curl -u admin -H 'X-ESPHole: 1' --data-binary @bloom.bin http://$ESP/api/bloom
+```
 
-## Limites (de propósito)
+(Com `-u admin`, o curl pede a senha no terminal, e ela não fica no histórico.)
 
-Só UDP (sem DNS por TCP), sem DNS por IPv6 no próprio ESP, sem DHCP próprio e sem DoH/DoT. Respostas maiores que 1232 bytes vão truncadas, e o cliente repete por outro caminho.
+## Como funciona por dentro
+
+```text
+                 núcleo 1 (só DNS)                                  núcleo 0
+cliente ──UDP:53──► validar ─► liberados? ─► redirecionar? ─► bloqueado?   painel web
+                                                    │  (listas próprias +   estatísticas
+                                                    │   bloom com pais)     OLED, botão
+                                    bloqueado ◄─────┤                       Wi‑Fi, NTP
+                                     0.0.0.0 / ::   ▼
+                                                  cache? ──► resposta
+                                                    │
+                                                    ▼
+                                tabela de 32 pendentes ─► upstream 1 / 2
+                                (ID aleatório, 450 ms, 2 tentativas, troca após 3 falhas)
+```
+
+- **Filtro bloom mapeado na flash.** A partição de 1984 KB é mapeada na memória (`esp_partition_mmap`), sem copiar para a RAM. Cada nome usa dois xxHash64 com *double hashing*, e o gerador em Python calcula exatamente os mesmos índices (há vetores de teste que garantem isso).
+- **Um laço só com `select()`** em dois sockets UDP, um para os clientes e outro para os upstreams. Nada bloqueia esperando a internet.
+- **Respostas do upstream** só são aceitas se vierem do IP de um upstream, da porta 53, com um ID pendente e a mesma pergunta.
+- **Estatísticas** vão por fila para o núcleo 0, sem travar o DNS. Os tops usam o algoritmo *Space-Saving*, com 20 contadores.
+- **Gravações na flash** só acontecem por ação do usuário ou a cada 15 min (estatísticas), nunca por consulta.
+
+### Partições (4 MB)
+
+| Partição | Endereço | Tamanho | Uso |
+|---|---|---|---|
+| nvs | 0x9000 | 24 KB | Wi‑Fi, configurações, estatísticas |
+| otadata | 0xF000 | 8 KB | Qual firmware está ativo |
+| ota_0 / ota_1 | 0x20000 / 0x110000 | 960 KB cada | Firmware atual e atualização |
+| bloom | 0x200000 | 1984 KB | Lista de bloqueio |
+| lists | 0x3F0000 | 64 KB | Listas próprias (texto) |
+
+## Estrutura do projeto
+
+```text
+lib/core/        lógica pura em C++17, sem dependência do ESP-IDF (testada no PC)
+  dns_msg        validação e montagem de mensagens DNS
+  bloom, xxhash64  filtro bloom compatível com o gerador Python
+  lists          listas próprias, curingas, busca por domínio pai
+  cache          cache LRU com TTL
+  pending        consultas em andamento e troca de upstream
+  stats          contadores, 24 h, tops, persistência
+src/             integração com o ESP-IDF
+  dns_server     tarefa DNS no núcleo 1
+  web            servidor HTTP, API, OTA, portal
+  net            Wi‑Fi, portal (AP), IP fixo, NTP
+  oled, buttons  display SSD1306 e botão BOOT
+  storage, config  partições e NVS
+web/index.html   painel e portal (um arquivo, embutido comprimido no firmware)
+test/            testes Unity (rodam no PC)
+tools/           gerador da lista, teste de carga, vetores de hash
+docs/            projeto e plano de implementação
+```
+
+## Desenvolvimento e testes
+
+```bash
+pio test -e native        # 61 testes da lógica, no PC, em segundos
+pio run -e esp32          # compila o firmware
+pio device monitor        # log serial a 115200
+```
+
+Teste de carga, a partir de um PC na mesma rede:
+
+```bash
+python3 tools/dnsbench.py --server 192.168.0.200 --qps 50 --seconds 30
+```
+
+Se mudar o hash ou o formato do bloom, gere de novo os vetores com `python3 tools/vectors.py` e rode os testes.
+
+Contribuições são bem-vindas. Abra uma issue descrevendo o problema ou a ideia antes de um PR grande.
+
+## Segurança
+
+- Escritas pedem senha e o cabeçalho `X-ESPHole`, e o servidor recusa requisições cujo `Host` não seja um IP ou `esphole` (proteção contra *DNS rebinding*).
+- Nomes de domínio vindos da rede são escapados antes de chegar ao painel, então uma consulta forjada não injeta código na página.
+- O portal de configuração só aceita mudanças de quem está conectado na rede `ESP-Hole-Setup`, e fecha sozinho em 10 min quando já existe Wi‑Fi salvo.
+- **Não há HTTPS:** a senha do painel trafega em Base64 dentro da sua rede local. Não exponha o ESP Hole na internet.
+- As estatísticas e as consultas recentes podem ser lidas sem senha por qualquer aparelho da rede.
+
+## Problemas comuns
+
+**Os anúncios continuam aparecendo**
+- Confira no aparelho qual DNS ele está usando. Ele só usa o ESP depois de renovar o DHCP.
+- Navegadores com "DNS seguro" (DoH) ligado ignoram o DNS da rede. Desative em *Configurações → Privacidade → DNS seguro*.
+- Anúncios servidos pelo mesmo domínio do conteúdo, como os do YouTube, não dão para bloquear por DNS.
+
+**Um site quebrou**
+- Abra **Consultas recentes** no painel, ache o domínio bloqueado e use **Liberar**.
+
+**Não consigo abrir o painel**
+- O IP aparece no OLED (segure o BOOT por 3 s). Sem OLED, veja a lista de aparelhos no roteador.
+
+**Esqueci a senha ou mudei de Wi‑Fi**
+- Segure o BOOT por 10 s, ou aperte EN 3 vezes rápido, para abrir o portal de configuração.
+
+**Placa reiniciando sem parar depois de gravar**
+- Grave a flash do zero: `pio pkg exec -p tool-esptoolpy -- esptool.py --port /dev/ttyUSB0 erase_flash`, depois repita a [instalação](#instalação).
+
+## Limitações
+
+Algumas são de propósito, para caber num ESP32 sem PSRAM:
+
+- Só DNS por **UDP**: não há DNS por TCP, DoH ou DoT.
+- O ESP atende só por **IPv4** (os aparelhos recebem normalmente o bloqueio de registros AAAA).
+- Respostas maiores que 1232 bytes voltam truncadas (TC), e o aparelho repete por outro caminho.
+- Não tem servidor DHCP: quem distribui o DNS é o roteador.
+- Uma lista só, com cerca de 520 mil domínios (limite da partição de 1984 KB).
+
+## Créditos
+
+Inspirado no [ESP_hole](https://github.com/twedds95/ESP_hole), de twedds95, que serviu de primeira versão deste projeto. O v2 é uma reescrita completa.
+
+Listas de bloqueio: [AdGuard](https://github.com/AdguardTeam/HostlistsRegistry), [HaGeZi](https://github.com/hagezi/dns-blocklists), [EasyList](https://easylist.to/), [Peter Lowe](https://pgl.yoyo.org/adservers/), [Perflyst](https://github.com/Perflyst/PiHoleBlocklist), [RPiList](https://github.com/RPiList/specials) e [Phishing Army](https://phishing.army/).
