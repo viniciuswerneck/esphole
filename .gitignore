@@ -1,0 +1,6 @@
+.pio/
+sdkconfig.esp32
+*.bin
+web/*.gz
+.superpowers/
+__pycache__/
