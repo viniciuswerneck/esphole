@@ -1,0 +1,271 @@
+#include "oled.h"
+#include <cstdio>
+#include <cstring>
+#include "driver/i2c_master.h"
+#include "esp_log.h"
+#include "esp_system.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "esp_netif_ip_addr.h"
+#include "app.h"
+#include "dns_server.h"
+#include "font6x8.h"
+#include "net.h"
+
+static const char* TAG = "oled";
+static i2c_master_dev_handle_t s_dev;
+static uint8_t s_fb[1 + 1024];          // 0x40 + 128x64/8
+static uint8_t* const fb = s_fb + 1;
+
+static constexpr uint32_t SLEEP_MS = 10 * 60 * 1000, ROTATE_MS = 5000;
+static volatile uint32_t s_last_activity, s_wake_until, s_system_until, s_toast_until, s_screen_changed;
+static volatile int s_screen = 0, s_countdown = -1;
+static char s_toast[22];
+static bool s_on = true;
+
+static inline uint32_t ms() { return (uint32_t)(esp_timer_get_time() / 1000); }
+
+static void cmd(const uint8_t* c, size_t n) {
+    uint8_t buf[32];
+    buf[0] = 0x00;
+    memcpy(buf + 1, c, n);
+    i2c_master_transmit(s_dev, buf, n + 1, 50);
+}
+static void cmd1(uint8_t c) { cmd(&c, 1); }
+
+static void flush() {
+    static const uint8_t win[] = {0x21, 0, 127, 0x22, 0, 7};
+    cmd(win, sizeof win);
+    s_fb[0] = 0x40;
+    i2c_master_transmit(s_dev, s_fb, sizeof s_fb, 100);
+}
+
+static void power(bool on) {
+    if (on == s_on) return;
+    cmd1(on ? 0xAF : 0xAE);
+    s_on = on;
+}
+
+// ---------- desenho ----------
+static void clear() { memset(fb, 0, 1024); }
+static void pixel(int x, int y) { if (x >= 0 && x < 128 && y >= 0 && y < 64) fb[(y >> 3) * 128 + x] |= 1 << (y & 7); }
+static void hline(int x0, int x1, int y) { for (int x = x0; x <= x1; x++) pixel(x, y); }
+
+// UTF‑8 → ASCII (acentos do português viram a letra sem acento)
+static char fold(const char*& s) {
+    uint8_t c = (uint8_t)*s++;
+    if (c < 0x80) return (c >= 32 && c <= 126) ? (char)c : '?';
+    if (c != 0xC3 || !*s) { while ((uint8_t)*s >= 0x80 && (uint8_t)*s < 0xC0) s++; return '?'; }
+    uint8_t d = (uint8_t)*s++;
+    static const char map[] = "AAAAAAACEEEEIIII" "DNOOOOOxOUUUUYPs" "aaaaaaaceeeeiiii" "dnooooo/ouuuuypy";
+    return (d >= 0x80 && d <= 0xBF) ? map[d - 0x80] : '?';
+}
+
+static int text(int x, int y, const char* s, int scale = 1) {
+    while (*s) {
+        char ch = fold(s);
+        const uint8_t* g = FONT5X7[ch - 32];
+        for (int col = 0; col < 5; col++)
+            for (int row = 0; row < 7; row++)
+                if (g[col] & (1 << row))
+                    for (int dx = 0; dx < scale; dx++)
+                        for (int dy = 0; dy < scale; dy++) pixel(x + col * scale + dx, y + row * scale + dy);
+        x += 6 * scale;
+    }
+    return x;
+}
+static int text_width(const char* s, int scale = 1) {
+    int n = 0;
+    while (*s) { fold(s); n++; }
+    return n * 6 * scale;
+}
+static void center(int y, const char* s, int scale = 1) { text((128 - text_width(s, scale)) / 2, y, s, scale); }
+
+static void header(const char* title) {
+    text(0, 0, title);
+    hline(0, 127, 10);
+}
+
+static const char* status_text(char* buf, size_t cap) {
+    DnsHealth h = dns_health();
+    NetState st = net_state();
+    if (net_setup_mode()) return "Configuracao";
+    if (st == NetState::Connecting) return "Conectando...";
+    if (st == NetState::Offline) return "Sem Wi-Fi";
+    if (!h.upstream_ok) return "Sem internet";
+    uint32_t p = dns_pause_remaining();
+    if (p) { snprintf(buf, cap, "Pausado %um%02us", (unsigned)(p / 60), (unsigned)(p % 60)); return buf; }
+    if (!h.bloom_ok) return "Lista ausente";
+    return "Ativo";
+}
+
+static void ip_str(char* buf, size_t cap) {
+    uint32_t ip = net_ip();
+    if (!ip) { snprintf(buf, cap, "sem IP"); return; }
+    esp_ip4_addr_t a;
+    a.addr = ip;
+    snprintf(buf, cap, IPSTR, IP2STR(&a));
+}
+
+static void screen_main() {
+    char ip[20], st[24];
+    header("ESP Hole");
+    ip_str(ip, sizeof ip);
+    center(18, ip);
+    center(34, status_text(st, sizeof st), 2);
+}
+
+static void screen_counts() {
+    char a[24], b[24];
+    xSemaphoreTake(g_stats_mu, portMAX_DELAY);
+    uint32_t q = g_stats.day_queries(), bl = g_stats.day_blocked(), qps = g_stats.qps();
+    xSemaphoreGive(g_stats_mu);
+    header("Ultimas 24 h");
+    snprintf(a, sizeof a, "Consultas  %u", (unsigned)q);
+    snprintf(b, sizeof b, "Bloqueadas %u", (unsigned)bl);
+    text(0, 16, a);
+    text(0, 28, b);
+    snprintf(a, sizeof a, "%u%%", q ? (unsigned)((bl * 100ULL) / q) : 0u);
+    text(0, 44, a, 2);
+    snprintf(b, sizeof b, "%u/s", (unsigned)qps);
+    text(128 - text_width(b), 52, b);
+}
+
+static void screen_last_blocked() {
+    char name[96];
+    xSemaphoreTake(g_stats_mu, portMAX_DELAY);
+    snprintf(name, sizeof name, "%s", g_stats.last_blocked());
+    xSemaphoreGive(g_stats_mu);
+    header("Ultimo bloqueado");
+    if (!name[0]) { center(30, "nenhum ainda"); return; }
+    // até 3 linhas de 21 caracteres; se passar, rola
+    size_t len = strlen(name), per = 21;
+    size_t offset = 0;
+    if (len > per * 3) offset = ((ms() / 400) % (len - per * 3 + 6));
+    if (offset > len - per * 3) offset = len - per * 3;
+    for (int line = 0; line < 3 && offset + line * per < len; line++) {
+        char part[22];
+        snprintf(part, sizeof part, "%.*s", (int)per, name + offset + line * per);
+        text(0, 18 + line * 12, part);
+    }
+}
+
+static void screen_system() {
+    char l[32], ip[20];
+    header("Sistema");
+    ip_str(ip, sizeof ip);
+    snprintf(l, sizeof l, "IP %s", ip); text(0, 14, l);
+    uint32_t up = uptime_s();
+    snprintf(l, sizeof l, "Ligado %ud %02uh%02um", (unsigned)(up / 86400), (unsigned)(up / 3600 % 24), (unsigned)(up / 60 % 60));
+    text(0, 24, l);
+    snprintf(l, sizeof l, "Memoria %u KB", (unsigned)(esp_get_free_heap_size() / 1024)); text(0, 34, l);
+    snprintf(l, sizeof l, "Versao %s", ESPHOLE_VERSION); text(0, 44, l);
+    DnsHealth h = dns_health();
+    snprintf(l, sizeof l, "Upstream %s", h.upstream_ok ? "ok" : "FORA"); text(0, 54, l);
+}
+
+static void screen_setup() {
+    header("Configurar Wi-Fi");
+    text(0, 16, "Conecte na rede:");
+    text(0, 26, SETUP_SSID);
+    char l[40];
+    snprintf(l, sizeof l, "Senha: %s", g_cfg.ap_pass);
+    text(0, 38, l);
+    text(0, 52, "Abra 192.168.4.1");
+}
+
+static void render() {
+    clear();
+    uint32_t now = ms();
+    if (s_countdown >= 0) {
+        header("Resetar Wi-Fi");
+        char n[4];
+        snprintf(n, sizeof n, "%d", s_countdown);
+        center(22, n, 3);
+        center(54, "solte para cancelar");
+    } else if ((int32_t)(s_toast_until - now) > 0) {
+        center(28, s_toast, 1);
+    } else if (net_setup_mode()) {
+        screen_setup();
+    } else if ((int32_t)(s_system_until - now) > 0) {
+        screen_system();
+    } else {
+        if (now - s_screen_changed >= ROTATE_MS) { s_screen = (s_screen + 1) % 3; s_screen_changed = now; }
+        switch (s_screen) {
+            case 0: screen_main(); break;
+            case 1: screen_counts(); break;
+            default: screen_last_blocked(); break;
+        }
+    }
+    flush();
+}
+
+static bool bad_state() {
+    DnsHealth h = dns_health();
+    return net_setup_mode() || net_state() == NetState::Offline || (net_state() == NetState::Online && !h.upstream_ok);
+}
+
+static void oled_task(void*) {
+    bool was_bad = false;
+    while (true) {
+        uint32_t now = ms();
+        bool bad = bad_state();
+        if (bad && !was_bad) oled_wake(30);      // evento importante acende o display
+        was_bad = bad;
+        bool awake = (now - s_last_activity < SLEEP_MS) || (int32_t)(s_wake_until - now) > 0 || s_countdown >= 0 ||
+                     net_setup_mode();
+        if (awake) { power(true); render(); } else { power(false); }
+        vTaskDelay(pdMS_TO_TICKS(awake ? 250 : 500));
+    }
+}
+
+bool oled_start() {
+    i2c_master_bus_config_t bc = {};
+    bc.i2c_port = I2C_NUM_0;
+    bc.sda_io_num = GPIO_NUM_21;
+    bc.scl_io_num = GPIO_NUM_22;
+    bc.clk_source = I2C_CLK_SRC_DEFAULT;
+    bc.glitch_ignore_cnt = 7;
+    bc.flags.enable_internal_pullup = true;
+    i2c_master_bus_handle_t bus;
+    if (i2c_new_master_bus(&bc, &bus) != ESP_OK) return false;
+    if (i2c_master_probe(bus, 0x3C, 50) != ESP_OK) {
+        ESP_LOGW(TAG, "oled: ausente");
+        i2c_del_master_bus(bus);
+        return false;
+    }
+    i2c_device_config_t dc = {};
+    dc.dev_addr_length = I2C_ADDR_BIT_LEN_7;
+    dc.device_address = 0x3C;
+    dc.scl_speed_hz = 400000;
+    if (i2c_master_bus_add_device(bus, &dc, &s_dev) != ESP_OK) return false;
+    static const uint8_t init[] = {0xAE, 0xD5, 0x80, 0xA8, 0x3F, 0xD3, 0x00, 0x40, 0x8D, 0x14, 0x20, 0x00,
+                                   0xA1, 0xC8, 0xDA, 0x12, 0x81, 0xCF, 0xD9, 0xF1, 0xDB, 0x40, 0xA4, 0xA6};
+    cmd(init, sizeof init);
+    clear();
+    center(20, "ESP Hole", 2);
+    center(44, "iniciando...");
+    flush();
+    cmd1(0xAF);
+    s_on = true;
+    s_last_activity = s_screen_changed = ms();
+    xTaskCreatePinnedToCore(oled_task, "oled", 3072, nullptr, 3, nullptr, 0);
+    ESP_LOGI(TAG, "oled: ok");
+    return true;
+}
+
+void oled_wake(uint32_t seconds) {
+    uint32_t now = ms();
+    if (seconds) s_wake_until = now + seconds * 1000;
+    else s_last_activity = now;
+}
+bool oled_is_on() { return s_on; }
+void oled_next_screen() { s_last_activity = ms(); s_screen = (s_screen + 1) % 3; s_screen_changed = ms(); s_system_until = 0; }
+void oled_show_system() { s_last_activity = ms(); s_system_until = ms() + 10000; }
+void oled_countdown(int seconds) { s_last_activity = ms(); s_countdown = seconds; }
+void oled_toast(const char* msg) {
+    snprintf(s_toast, sizeof s_toast, "%s", msg);
+    s_last_activity = ms();
+    s_toast_until = ms() + 2000;
+}

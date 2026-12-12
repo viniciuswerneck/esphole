@@ -12,6 +12,8 @@
 #include "config.h"
 #include "dns_server.h"
 #include "net.h"
+#include "oled.h"
+#include "buttons.h"
 #include "storage.h"
 
 static const char* TAG = "main";
@@ -94,5 +96,7 @@ extern "C" void app_main(void) {
     xTaskCreatePinnedToCore(stats_task, "stats", 4096, nullptr, 5, nullptr, 0);
     dns_set_setup_mode(net_setup_mode());
     dns_start(g_cfg, &g_bloom, g_stats_q);
+    oled_start();
+    buttons_start();
     ESP_LOGI(TAG, "pronto | heap livre %u", (unsigned)esp_get_free_heap_size());
 }
