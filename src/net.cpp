@@ -1,0 +1,156 @@
+#include "net.h"
+#include <cstring>
+#include <ctime>
+#include "esp_event.h"
+#include "esp_log.h"
+#include "esp_netif.h"
+#include "esp_netif_sntp.h"
+#include "esp_system.h"
+#include "esp_timer.h"
+#include "esp_wifi.h"
+#include "nvs.h"
+
+static const char* TAG = "net";
+static volatile NetState s_state = NetState::Connecting;
+static volatile bool s_setup = false;
+static volatile bool s_ever_online = false;
+static volatile uint32_t s_ip = 0;
+static esp_netif_t* s_sta = nullptr;
+static esp_timer_handle_t s_reconnect = nullptr, s_fallback = nullptr, s_rst_clear = nullptr;
+static uint32_t s_backoff_ms = 1000;
+static bool s_sntp_started = false;
+static Config s_cfg;
+
+// ---------- combo de resets (contador na NVS: a RAM RTC não sobrevive ao EN em todas as placas) ----------
+static void set_rst_count(uint8_t v) {
+    nvs_handle_t h;
+    if (nvs_open("eh", NVS_READWRITE, &h) != ESP_OK) return;
+    nvs_set_u8(h, "rstc", v);
+    nvs_commit(h);
+    nvs_close(h);
+}
+
+bool net_check_reset_combo() {
+    esp_reset_reason_t r = esp_reset_reason();
+    uint8_t count = 0;
+    nvs_handle_t h;
+    if (nvs_open("eh", NVS_READONLY, &h) == ESP_OK) { nvs_get_u8(h, "rstc", &count); nvs_close(h); }
+    count = (r == ESP_RST_POWERON || r == ESP_RST_EXT) ? count + 1 : 0;
+    if (count >= 3) { set_rst_count(0); ESP_LOGW(TAG, "3 resets rapidos: modo de configuracao"); return true; }
+    set_rst_count(count);
+    esp_timer_create_args_t a = {};
+    a.callback = [](void*) { set_rst_count(0); };
+    a.name = "rstclr";
+    esp_timer_create(&a, &s_rst_clear);
+    esp_timer_start_once(s_rst_clear, 5 * 1000 * 1000);
+    return false;
+}
+
+// ---------- AP de configuração ----------
+static void start_ap(bool keep_sta) {
+    esp_netif_create_default_wifi_ap();
+    wifi_config_t ap = {};
+    strcpy((char*)ap.ap.ssid, SETUP_SSID);
+    ap.ap.ssid_len = strlen(SETUP_SSID);
+    strncpy((char*)ap.ap.password, s_cfg.ap_pass, sizeof ap.ap.password - 1);
+    ap.ap.authmode = strlen(s_cfg.ap_pass) >= 8 ? WIFI_AUTH_WPA2_PSK : WIFI_AUTH_OPEN;
+    ap.ap.channel = 1;
+    ap.ap.max_connection = 4;
+    esp_wifi_set_mode(keep_sta ? WIFI_MODE_APSTA : WIFI_MODE_AP);
+    esp_wifi_set_config(WIFI_IF_AP, &ap);
+    s_setup = true;
+    s_state = NetState::SetupAP;
+    ESP_LOGW(TAG, "modo de configuracao: rede %s, http://192.168.4.1", SETUP_SSID);
+}
+
+// ---------- estação ----------
+static void on_event(void*, esp_event_base_t base, int32_t id, void* data) {
+    if (base == WIFI_EVENT && id == WIFI_EVENT_STA_START) {
+        esp_wifi_connect();
+    } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
+        s_ip = 0;
+        if (!s_setup) s_state = s_ever_online ? NetState::Offline : NetState::Connecting;
+        esp_timer_stop(s_reconnect);
+        esp_timer_start_once(s_reconnect, (uint64_t)s_backoff_ms * 1000);
+        s_backoff_ms = s_backoff_ms * 2 > 30000 ? 30000 : s_backoff_ms * 2;
+    } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
+        auto* ev = (ip_event_got_ip_t*)data;
+        s_ip = ev->ip_info.ip.addr;
+        s_backoff_ms = 1000;
+        ESP_LOGI(TAG, "conectado: " IPSTR, IP2STR(&ev->ip_info.ip));
+        if (s_setup && !s_ever_online) { ESP_LOGI(TAG, "Wi-Fi voltou: reiniciando no modo normal"); esp_restart(); }
+        s_ever_online = true;
+        s_state = NetState::Online;
+        if (!s_sntp_started) {
+            esp_sntp_config_t sc = ESP_NETIF_SNTP_DEFAULT_CONFIG("pool.ntp.org");
+            esp_netif_sntp_init(&sc);
+            s_sntp_started = true;
+        }
+    }
+}
+
+static void apply_static_ip() {
+    if (!s_cfg.static_ip || !s_cfg.ip) return;
+    esp_netif_dhcpc_stop(s_sta);
+    esp_netif_ip_info_t info = {};
+    info.ip.addr = s_cfg.ip;
+    info.netmask.addr = s_cfg.mask;
+    info.gw.addr = s_cfg.gw;
+    esp_netif_set_ip_info(s_sta, &info);
+    esp_netif_dns_info_t dns = {};
+    dns.ip.type = ESP_IPADDR_TYPE_V4;
+    dns.ip.u_addr.ip4.addr = s_cfg.upstream[0];
+    esp_netif_set_dns_info(s_sta, ESP_NETIF_DNS_MAIN, &dns);
+}
+
+void net_start(const Config& c, bool force_setup) {
+    s_cfg = c;
+    setenv("TZ", "<-03>3", 1);
+    tzset();
+    esp_netif_init();
+    esp_event_loop_create_default();
+    wifi_init_config_t wc = WIFI_INIT_CONFIG_DEFAULT();
+    esp_wifi_init(&wc);
+    esp_wifi_set_storage(WIFI_STORAGE_RAM);
+    esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, on_event, nullptr);
+    esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, on_event, nullptr);
+
+    esp_timer_create_args_t ra = {};
+    ra.callback = [](void*) { esp_wifi_connect(); };
+    ra.name = "reconn";
+    esp_timer_create(&ra, &s_reconnect);
+
+    if (force_setup || !c.ssid[0]) {
+        start_ap(false);
+        esp_wifi_start();
+        return;
+    }
+    s_sta = esp_netif_create_default_wifi_sta();
+    esp_netif_set_hostname(s_sta, "esphole");
+    apply_static_ip();
+    wifi_config_t sta = {};
+    strncpy((char*)sta.sta.ssid, c.ssid, sizeof sta.sta.ssid);
+    strncpy((char*)sta.sta.password, c.pass, sizeof sta.sta.password);
+    sta.sta.threshold.authmode = c.pass[0] ? WIFI_AUTH_WPA2_PSK : WIFI_AUTH_OPEN;
+    esp_wifi_set_mode(WIFI_MODE_STA);
+    esp_wifi_set_config(WIFI_IF_STA, &sta);
+    esp_wifi_start();
+    esp_wifi_set_ps(WIFI_PS_NONE);
+
+    // 2 min sem conectar desde o boot: abre o AP de configuração e continua tentando a rede salva.
+    esp_timer_create_args_t fa = {};
+    fa.callback = [](void*) { if (!s_ever_online) start_ap(true); };
+    fa.name = "fallback";
+    esp_timer_create(&fa, &s_fallback);
+    esp_timer_start_once(s_fallback, 120ULL * 1000 * 1000);
+}
+
+NetState net_state() { return s_state; }
+bool net_setup_mode() { return s_setup; }
+uint32_t net_ip() { return s_ip; }
+bool net_time_valid() { return time(nullptr) > 1700000000; }
+void net_enter_setup() { config_erase_wifi(); esp_restart(); }
+int net_rssi() {
+    wifi_ap_record_t ap;
+    return esp_wifi_sta_get_ap_info(&ap) == ESP_OK ? ap.rssi : 0;
+}

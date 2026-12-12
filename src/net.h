@@ -1,0 +1,15 @@
+#pragma once
+#include <cstdint>
+#include "config.h"
+
+enum class NetState { Connecting, Online, Offline, SetupAP };
+
+static constexpr const char* SETUP_SSID = "ESP-Hole-Setup";
+bool net_check_reset_combo();          // chamar 1x no boot, depois da NVS: 3 resets em < 5 s
+void net_start(const Config& c, bool force_setup);
+NetState net_state();
+bool net_setup_mode();                 // AP de configuração ativo (com ou sem STA)
+uint32_t net_ip();                     // IP da estação (ordem de rede), 0 se sem IP
+bool net_time_valid();
+void net_enter_setup();                // apaga o Wi‑Fi e reinicia em modo AP
+int net_rssi();

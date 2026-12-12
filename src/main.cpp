@@ -5,6 +5,7 @@
 #include "nvs_flash.h"
 #include "config.h"
 #include "storage.h"
+#include "net.h"
 
 #define ESPHOLE_VERSION "2.0.0"
 static const char* TAG = "main";
@@ -32,6 +33,7 @@ extern "C" void app_main(void) {
         nvs_flash_erase();
         nvs_flash_init();
     }
+    bool combo = net_check_reset_combo();
     config_load(g_cfg);
     if (storage_bloom_map(g_bloom))
         ESP_LOGI(TAG, "bloom: %u dominios, k=%u, m=%u bits", (unsigned)g_bloom.header().count, g_bloom.header().k,
@@ -39,5 +41,6 @@ extern "C" void app_main(void) {
     else
         ESP_LOGW(TAG, "bloom: ausente/invalido — funcionando so como repassador");
     bloom_benchmark();
+    net_start(g_cfg, combo);
     ESP_LOGI(TAG, "pronto | heap livre %u", (unsigned)esp_get_free_heap_size());
 }
