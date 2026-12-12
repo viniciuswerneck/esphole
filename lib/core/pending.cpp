@@ -20,6 +20,7 @@ Pending* PendingTable::alloc(uint32_t now_ms, uint16_t (*rng)()) {
     slot->upstream = 0;
     slot->query_len = 0;
     used_++;
+    if (used_ > peak_) peak_ = used_;
     return slot;
 }
 

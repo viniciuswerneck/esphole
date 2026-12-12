@@ -16,6 +16,21 @@ void test_alloc_unique_ids() {
     TEST_ASSERT_EQUAL(32, t.used());
     TEST_ASSERT_NULL(t.alloc(0, rng));            // 33ª: o servidor responde SERVFAIL
 }
+void test_used_peak_tracks_transient_max() {
+    PendingTable t;
+    TEST_ASSERT_EQUAL(0, t.peak());
+    Pending* ps[PendingTable::N];
+    for (int i = 0; i < PendingTable::N; i++) { ps[i] = t.alloc(0, rng); TEST_ASSERT_NOT_NULL(ps[i]); }
+    TEST_ASSERT_EQUAL(PendingTable::N, t.peak());
+    for (int i = 0; i < 16; i++) t.release(ps[i]);
+    TEST_ASSERT_EQUAL(16, t.used());
+    TEST_ASSERT_EQUAL(PendingTable::N, t.peak());   // pico não regride
+    t.release(ps[16]);
+    Pending* again = t.alloc(0, rng);
+    TEST_ASSERT_NOT_NULL(again);
+    TEST_ASSERT_EQUAL(PendingTable::N, t.peak());
+}
+
 void test_alloc_unique_with_colliding_rng() {
     PendingTable t;
     Pending* a = t.alloc(0, bad_rng); Pending* b = t.alloc(0, bad_rng); Pending* c = t.alloc(0, bad_rng);
@@ -84,7 +99,7 @@ void test_two_tries_total_under_1s() {
 
 int main() {
     UNITY_BEGIN();
-    RUN_TEST(test_alloc_unique_ids); RUN_TEST(test_alloc_unique_with_colliding_rng); RUN_TEST(test_find_unknown_id_null);
+    RUN_TEST(test_alloc_unique_ids); RUN_TEST(test_used_peak_tracks_transient_max); RUN_TEST(test_alloc_unique_with_colliding_rng); RUN_TEST(test_find_unknown_id_null);
     RUN_TEST(test_expire_calls_callback_after_450ms); RUN_TEST(test_failover_after_3_timeouts);
     RUN_TEST(test_success_resets_fail_count); RUN_TEST(test_retry_primary_after_60s); RUN_TEST(test_index_of);
     RUN_TEST(test_two_tries_total_under_1s);

@@ -31,6 +31,7 @@ public:
     Pending* find(uint16_t up_id);
     void release(Pending* p) { if (p && p->used) { p->used = false; used_--; } }
     int used() const { return used_; }
+    int peak() const { return peak_; }
     template <class F> void expire(uint32_t now_ms, uint32_t timeout_ms, F on_timeout) {
         for (auto& p : slots_)
             if (p.used && (uint32_t)(now_ms - p.sent_ms) >= timeout_ms) on_timeout(&p);
@@ -38,6 +39,7 @@ public:
 private:
     Pending slots_[N] = {};
     int used_ = 0;
+    int peak_ = 0;
 };
 
 class UpstreamSet {

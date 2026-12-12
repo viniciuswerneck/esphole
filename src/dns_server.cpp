@@ -267,7 +267,7 @@ static void dns_task(void*) {
         uint32_t now = now_ms();
         s_pending.expire(now, UPSTREAM_TIMEOUT_MS, on_timeout);
         s_up.tick(now);
-        g_metrics.observe_pending(s_pending.used());
+        g_metrics.observe_pending(s_pending.peak());   // pico real, independe da ordem com expire()
     }
 }
 
