@@ -8,6 +8,8 @@
 - Painel de métricas no `/api/stats`: latências p50/p95/p99, pico de pendências, quedas por motivo
   (fila de estatísticas, `pending`, parser, socket cliente/upstream, `sendto`), heap e watermark de stack.
 - Freio de força bruta no painel: 5 senhas erradas por IP → bloqueio de 60 s.
+- Suporte inicial a cartão SD (SDSPI no SPI3: MOSI 23, MISO 19, CLK 18, CS 5), montado em
+  `/sdcard`; sem cartão o boot segue normalmente.
 
 **Melhorias**
 - Drenagem de rajadas por socket (até 16 datagramas) e forward sem cópia extra de 512 bytes.
@@ -21,6 +23,10 @@
 - IPv6 link-local criado após o netif subir e recriado a cada reconexão; `scope_id` preservado
   nas respostas a clientes link-local.
 - Ordem de inicialização do OLED em relação ao painel web.
+- Portal de configuração voltou a funcionar com IPv6 ligado: o IP do cliente no painel agora é
+  lido também de endereços IPv4 mapeados (`::ffff:a.b.c.d`).
+- Freio de senhas conta só requisições que trazem credencial e separa clientes IPv6.
+- Barramento SPI do SD é liberado quando a montagem falha.
 
 ## 2.0.0
 

@@ -79,6 +79,9 @@ bool sdcard_start() {
         ESP_LOGE(TAG, "verifique: cartao inserido, alimentacao 3V3/5V do modulo, fios MOSI/MISO/CLK/CS e GND comum");
         s_card = nullptr;
         s_mounted = false;
+        // Sem cartão o barramento não tem uso: devolve a memória do SPI/DMA.
+        spi_bus_free((spi_host_device_t)host.slot);
+        s_bus_init = false;
         return false;
     }
 

@@ -132,7 +132,10 @@ static bool authorized(httpd_req_t* r) {
         return false;
     }
     char hdr[160];
-    if (httpd_req_get_hdr_value_str(r, "Authorization", hdr, sizeof hdr) == ESP_OK && strncmp(hdr, "Basic ", 6) == 0) {
+    // Só conta como tentativa errada quando veio credencial: o navegador manda a primeira
+    // requisição sem Authorization e só pede a senha depois do 401.
+    bool sent = httpd_req_get_hdr_value_str(r, "Authorization", hdr, sizeof hdr) == ESP_OK;
+    if (sent && strncmp(hdr, "Basic ", 6) == 0) {
         unsigned char dec[100];
         size_t n = 0;
         if (mbedtls_base64_decode(dec, sizeof dec - 1, &n, (const unsigned char*)hdr + 6, strlen(hdr + 6)) == 0) {
@@ -146,7 +149,7 @@ static bool authorized(httpd_req_t* r) {
             }
         }
     }
-    s_auth_throttle.fail(ip, now_ms_web());
+    if (sent) s_auth_throttle.fail(ip, now_ms_web());
     httpd_resp_set_hdr(r, "WWW-Authenticate", "Basic realm=\"ESP Hole\"");
     send_text(r, "401 Unauthorized", "Senha necessaria");
     return false;
