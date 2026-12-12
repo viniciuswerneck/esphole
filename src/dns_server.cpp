@@ -1,4 +1,5 @@
 #include "dns_server.h"
+#include <cerrno>
 #include <cstring>
 #include <ctime>
 #include "esp_log.h"
@@ -99,9 +100,10 @@ static void send_to(int fd, const uint8_t* buf, size_t n, uint32_t ip, uint16_t 
 }
 
 static void forward(Pending* p) {
-    memcpy(s_tx, p->query, p->query_len);
-    set_id(s_tx, p->up_id);
-    send_to(s_up_fd, s_tx, p->query_len, s_up.ip(p->upstream), htons(53));
+    // Sem copiar 512 bytes: troca o id no próprio buffer do pendente e restaura em seguida.
+    set_id(p->query, p->up_id);
+    send_to(s_up_fd, p->query, p->query_len, s_up.ip(p->upstream), htons(53));
+    set_id(p->query, p->client_id);
     p->sent_ms = now_ms();
 }
 
@@ -220,6 +222,28 @@ static void on_timeout(Pending* p) {
     s_pending.release(p);
 }
 
+static void drain_upstream_socket() {
+    for (int i = 0; i < 16; i++) {   // rajadas: drena sem voltar ao select a cada datagrama
+        sockaddr_in from;
+        socklen_t fl = sizeof from;
+        int n = recvfrom(s_up_fd, s_rx, sizeof s_rx, MSG_DONTWAIT, (sockaddr*)&from, &fl);
+        if (n > 0) handle_upstream(s_rx, n, from);
+        else if (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK) g_metrics.inc_drop_socket_upstream();
+        else break;
+    }
+}
+
+static void drain_client_socket() {
+    for (int i = 0; i < 16; i++) {
+        sockaddr_in from;
+        socklen_t fl = sizeof from;
+        int n = recvfrom(s_client_fd, s_rx, sizeof s_rx, MSG_DONTWAIT, (sockaddr*)&from, &fl);
+        if (n > 0) handle_client(s_rx, n, from);
+        else if (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK) g_metrics.inc_drop_socket_client();
+        else break;
+    }
+}
+
 static int open_udp(uint16_t port) {
     int fd = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
     if (fd < 0) return -1;
@@ -252,19 +276,8 @@ static void dns_task(void*) {
         timeval tv = {0, 50 * 1000};
         int r = select(maxfd + 1, &rd, nullptr, nullptr, &tv);
         if (r > 0) {
-            sockaddr_in from;
-            socklen_t fl = sizeof from;
-            if (FD_ISSET(s_up_fd, &rd)) {
-                int n = recvfrom(s_up_fd, s_rx, sizeof s_rx, 0, (sockaddr*)&from, &fl);
-                if (n > 0) handle_upstream(s_rx, n, from);
-                else if (n < 0) g_metrics.inc_drop_socket_upstream();
-            }
-            fl = sizeof from;
-            if (FD_ISSET(s_client_fd, &rd)) {
-                int n = recvfrom(s_client_fd, s_rx, sizeof s_rx, 0, (sockaddr*)&from, &fl);
-                if (n > 0) handle_client(s_rx, n, from);
-                else if (n < 0) g_metrics.inc_drop_socket_client();
-            }
+            if (FD_ISSET(s_up_fd, &rd)) drain_upstream_socket();
+            if (FD_ISSET(s_client_fd, &rd)) drain_client_socket();
         }
         uint32_t now = now_ms();
         s_pending.expire(now, UPSTREAM_TIMEOUT_MS, on_timeout);

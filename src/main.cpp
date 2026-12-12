@@ -121,7 +121,7 @@ extern "C" void app_main(void) {
     bloom_benchmark();
 
     net_start(g_cfg, combo);
-    g_stats_q = xQueueCreate(64, sizeof(QueryEvent));
+    g_stats_q = xQueueCreate(128, sizeof(QueryEvent));   // rajadas: menos perda de eventos sob carga
     xTaskCreatePinnedToCore(stats_task, "stats", 4096, nullptr, 5, &s_stats_task, 0);
     dns_set_setup_mode(net_setup_mode());
     dns_start(g_cfg, &g_bloom, g_stats_q);

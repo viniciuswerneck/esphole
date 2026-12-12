@@ -19,13 +19,13 @@ Passos: teste RED → implementar → `pio test -e native` → `pio run -e esp32
 
 - `src/dns_server.cpp`: drenar até 16 datagramas por socket após cada `select`; eliminar cópia no `forward` (envia `p->query` com id trocado); `on_timeout` idem.
 - `src/main.cpp`: fila de eventos 64 → 128 (com `CONFIG_LOG`? só heap).
-- `lib/core/pending.*`: guardar endereço de cliente v4/v6 (pré-requisito da Task 3) e testar.
-- Testes: `test_pending` para endereço v6 e pico; suíte nativa completa.
+- Testes: suíte nativa completa; loop de sockets validado por build ESP32 (glue ESP-only).
 
 Passos: testes RED quando houver lógica de core → implementar → testar → build → commit.
 
 ## Task 3: IPv6 de ponta a ponta
 
+- `lib/core/pending.*`: guardar endereço de cliente v4/v6 (com teste nativo).
 - `sdkconfig.defaults`: `CONFIG_LWIP_IPV6=y` (+ SLAAC/autoconfig), mantendo o resto enxuto.
 - `src/dns_server.cpp`: socket UDP `AF_INET6:53` (`IPV6_V6ONLY=1`) ao lado do v4; mesmo pipeline; resposta pelo socket/endereço de origem; upstream continua v4; portal cativo só para v4.
 - `src/net.*`: expor endereço IPv6 link-local/global para o painel.
