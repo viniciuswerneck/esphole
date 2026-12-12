@@ -346,3 +346,7 @@ Algumas são de propósito, para caber num ESP32 sem PSRAM:
 Inspirado no [ESP_hole](https://github.com/twedds95/ESP_hole), de twedds95, que serviu de primeira versão deste projeto. O v2 é uma reescrita completa.
 
 Listas de bloqueio: [AdGuard](https://github.com/AdguardTeam/HostlistsRegistry), [HaGeZi](https://github.com/hagezi/dns-blocklists), [EasyList](https://easylist.to/), [Peter Lowe](https://pgl.yoyo.org/adservers/), [Perflyst](https://github.com/Perflyst/PiHoleBlocklist), [RPiList](https://github.com/RPiList/specials) e [Phishing Army](https://phishing.army/).
+
+---
+
+<p align="center">Desenvolvido por <a href="https://lab.werneck.dev.br/"><b>WerneckLab</b></a></p>
