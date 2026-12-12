@@ -6,6 +6,7 @@ void tearDown() {}
 
 static constexpr uint32_t IP1 = 0x0100A8C0;   // 192.168.0.1
 static constexpr uint32_t IP2 = 0x0200A8C0;
+static constexpr uint32_t IP3 = 0x0300A8C0;
 
 void test_not_blocked_initially() {
     FailThrottle t;
@@ -44,6 +45,18 @@ void test_ips_are_independent() {
     TEST_ASSERT_FALSE(t.fail(IP2, 0));
 }
 
+void test_eviction_prefers_non_blocked_slot() {
+    FailThrottle t;
+    for (uint32_t i = 0; i < FailThrottle::MAX_FAILS; i++) t.fail(IP1, 0);
+    for (uint32_t i = 0; i < FailThrottle::MAX_FAILS; i++) t.fail(IP2, 0);
+    for (uint32_t i = 0; i < FailThrottle::MAX_FAILS; i++) t.fail(IP3, 0);
+    t.fail(IP1 + 100, 0);                        // 4º slot, uma falha (não bloqueado)
+    for (uint32_t i = 0; i < FailThrottle::MAX_FAILS; i++) t.fail(IP1 + 200, 1000);   // precisa de vaga
+    TEST_ASSERT_TRUE(t.blocked(IP1, 1000));
+    TEST_ASSERT_TRUE(t.blocked(IP2, 1000));
+    TEST_ASSERT_TRUE(t.blocked(IP3, 1000));
+}
+
 void test_stale_failures_do_not_accumulate_forever() {
     FailThrottle t;
     for (uint32_t i = 0; i < FailThrottle::MAX_FAILS - 1; i++) t.fail(IP1, 0);
@@ -59,6 +72,7 @@ int main() {
     RUN_TEST(test_block_expires);
     RUN_TEST(test_success_resets_failures);
     RUN_TEST(test_ips_are_independent);
+    RUN_TEST(test_eviction_prefers_non_blocked_slot);
     RUN_TEST(test_stale_failures_do_not_accumulate_forever);
     return UNITY_END();
 }

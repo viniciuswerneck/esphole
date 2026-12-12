@@ -372,7 +372,7 @@ Contribuições são bem-vindas. Abra uma issue descrevendo o problema ou a idei
 Algumas são de propósito, para caber num ESP32 sem PSRAM:
 
 - Só DNS por **UDP**: não há DNS por TCP, DoH ou DoT.
-- Atende por **IPv4 e IPv6** (UDP/53; o upstream continua IPv4). Para fechar o bypass por IPv6, anuncie no roteador o IPv6 do ESP como DNS: ative **RDNSS** nos Router Advertisements e/ou **DHCPv6** apontando para o endereço link-local/global do ESP (ele aparece em `/api/stats`, campo `ip6`). Se preferir, desligue o anúncio de DNS IPv6 e use só o IPv4.
+- Atende por **IPv4 e IPv6** (UDP/53; o upstream continua IPv4). Para fechar o bypass por IPv6, anuncie no roteador o IPv6 do ESP como DNS: ative **RDNSS** nos Router Advertisements e/ou **DHCPv6** apontando para o endereço link-local/global do ESP (ele aparece no JSON de `/api/stats`, campo `ip6` (o painel exibe o IPv4)). Se preferir, desligue o anúncio de DNS IPv6 e use só o IPv4.
 - Respostas maiores que 1232 bytes voltam truncadas (TC), e o aparelho repete por outro caminho.
 - Não tem servidor DHCP: quem distribui o DNS é o roteador.
 - Uma lista só, com cerca de 520 mil domínios (limite da partição de 1984 KB).

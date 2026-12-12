@@ -12,6 +12,7 @@ static constexpr size_t PENDING_QUERY_MAX = 512;   // consultas reais têm < 100
 struct PendingClient {
     uint8_t family;          // 4 = IPv4, 6 = IPv6
     uint16_t port;           // ordem de rede
+    uint32_t zone;           // sin6_scope_id (link-local); 0 para IPv4
     uint8_t addr[16];        // IPv4 nos 4 primeiros bytes
 };
 

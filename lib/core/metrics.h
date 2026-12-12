@@ -16,6 +16,7 @@ struct MetricsSnapshot {
     uint32_t drop_socket_client = 0;
     uint32_t drop_socket_upstream = 0;
     uint32_t setup = 0;                // respostas do portal cativo (não viram Outcome)
+    uint32_t send_errors = 0;          // sendto() falhou (cliente ou upstream)
     uint32_t upstream_timeouts = 0;
     uint32_t pending_peak = 0;
     uint32_t latency_samples = 0;
@@ -55,6 +56,7 @@ public:
     void inc_drop_socket_client() { drop_socket_client_.fetch_add(1, std::memory_order_relaxed); }
     void inc_drop_socket_upstream() { drop_socket_upstream_.fetch_add(1, std::memory_order_relaxed); }
     void inc_setup() { setup_.fetch_add(1, std::memory_order_relaxed); }
+    void inc_send_error() { send_errors_.fetch_add(1, std::memory_order_relaxed); }
     void inc_upstream_timeout() { upstream_timeouts_.fetch_add(1, std::memory_order_relaxed); }
     void latency(uint32_t ms) { lat_.add(ms); }
     void observe_pending(int used);
@@ -63,7 +65,7 @@ private:
     std::atomic<uint32_t> queries_, blocked_, cached_, forwarded_, rewritten_, failed_;
     std::atomic<uint32_t> drop_parse_, drop_pending_, drop_statsq_;
     std::atomic<uint32_t> drop_socket_client_, drop_socket_upstream_, setup_;
-    std::atomic<uint32_t> upstream_timeouts_, pending_peak_;
+    std::atomic<uint32_t> send_errors_, upstream_timeouts_, pending_peak_;
     LatencyHist lat_;
 };
 

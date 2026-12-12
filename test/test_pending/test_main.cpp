@@ -37,11 +37,13 @@ void test_pending_client_address_v6() {
     PendingTable t;
     Pending* p = t.alloc(0, rng);
     p->client.family = 6;
+    p->client.zone = 7;
     p->client.port = htons(5353);
     const uint8_t a[16] = {0xfe, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1};
     memcpy(p->client.addr, a, 16);
     Pending* f = t.find(p->up_id);
     TEST_ASSERT_EQUAL_UINT8(6, f->client.family);
+    TEST_ASSERT_EQUAL_UINT32(7, f->client.zone);
     TEST_ASSERT_EQUAL_UINT16(htons(5353), f->client.port);
     TEST_ASSERT_EQUAL_UINT8_ARRAY(a, f->client.addr, 16);
 }

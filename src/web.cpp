@@ -62,13 +62,16 @@ struct Buf {
         if ((size_t)n >= cap - len) { len = cap - 1; truncated = true; }
         else len += (size_t)n;
     }
-    void str(const char* s) {   // string JSON escapada (nomes podem vir de pacotes hostis)
+    void str(const char* s) { str_bounded(s, (size_t)-1); }
+    // String JSON escapada com teto de bytes de saída (nomes podem vir de pacotes hostis e expandir 6x).
+    void str_bounded(const char* s, size_t max_out) {
         add("\"");
+        size_t out = 0;
         for (; *s; s++) {
             unsigned char c = (unsigned char)*s;
-            if (c == '"' || c == '\\') add("\\%c", c);
-            else if (c < 0x20 || c == '<' || c == '>' || c == '&' || c >= 0x7F) add("\\u%04x", c);
-            else add("%c", c);
+            if (c == '"' || c == '\\') { if (out + 2 > max_out) break; add("\\%c", c); out += 2; }
+            else if (c < 0x20 || c == '<' || c == '>' || c == '&' || c >= 0x7F) { if (out + 6 > max_out) break; add("\\u%04x", c); out += 6; }
+            else { if (out + 1 > max_out) break; add("%c", c); out += 1; }
         }
         add("\"");
     }
@@ -189,12 +192,12 @@ static esp_err_t h_stats(httpd_req_t* r) {
     MetricsSnapshot m = g_metrics.snapshot();
     b.add("\"metrics\":{\"queries\":%u,\"blocked\":%u,\"cached\":%u,\"forwarded\":%u,\"rewritten\":%u,\"failed\":%u,"
           "\"drop_parse\":%u,\"drop_pending\":%u,\"drop_statsq\":%u,\"drop_socket_client\":%u,"
-          "\"drop_socket_upstream\":%u,\"setup_responses\":%u,\"upstream_timeouts\":%u,"
+          "\"drop_socket_upstream\":%u,\"setup_responses\":%u,\"send_errors\":%u,\"upstream_timeouts\":%u,"
           "\"pending_peak\":%u,\"latency_samples\":%u,\"p50_ms\":%u,\"p95_ms\":%u,\"p99_ms\":%u},",
           (unsigned)m.queries, (unsigned)m.blocked, (unsigned)m.cached, (unsigned)m.forwarded, (unsigned)m.rewritten,
           (unsigned)m.failed, (unsigned)m.drop_parse, (unsigned)m.drop_pending, (unsigned)m.drop_statsq,
           (unsigned)m.drop_socket_client, (unsigned)m.drop_socket_upstream, (unsigned)m.setup,
-          (unsigned)m.upstream_timeouts, (unsigned)m.pending_peak, (unsigned)m.latency_samples,
+          (unsigned)m.send_errors, (unsigned)m.upstream_timeouts, (unsigned)m.pending_peak, (unsigned)m.latency_samples,
           (unsigned)m.p50_ms, (unsigned)m.p95_ms, (unsigned)m.p99_ms);
     b.add("\"heap_min\":%u,\"stack_free_bytes\":{\"dns\":%u,\"stats\":%u,\"oled\":%u},",   // bytes livres (ESP-IDF)
           (unsigned)esp_get_minimum_free_heap_size(), task_stack_wm(dns_task_handle()), task_stack_wm(stats_task_handle()),
@@ -216,10 +219,10 @@ static esp_err_t h_stats(httpd_req_t* r) {
     for (int i = 0; i < Stats::HOURS; i++) b.add("%s[%u,%u,%u]", i ? "," : "", (unsigned)hb[i].q, (unsigned)hb[i].b, (unsigned)hb[i].c);
     b.add("],\"top_q\":[");
     int n = g_stats.top_queried(top, 10);
-    for (int i = 0; i < n; i++) { b.add(i ? ",[" : "["); b.str(top[i].name); b.add(",%u]", (unsigned)top[i].count); }
+    for (int i = 0; i < n; i++) { b.add(i ? ",[" : "["); b.str_bounded(top[i].name, 96); b.add(",%u]", (unsigned)top[i].count); }
     b.add("],\"top_b\":[");
     n = g_stats.top_blocked(top, 10);
-    for (int i = 0; i < n; i++) { b.add(i ? ",[" : "["); b.str(top[i].name); b.add(",%u]", (unsigned)top[i].count); }
+    for (int i = 0; i < n; i++) { b.add(i ? ",[" : "["); b.str_bounded(top[i].name, 96); b.add(",%u]", (unsigned)top[i].count); }
     xSemaphoreGive(g_stats_mu);
     b.add("]}");
     return send_json(r, b);
@@ -235,9 +238,10 @@ static esp_err_t h_recent(httpd_req_t* r) {
     b.add("[");
     for (int i = 0; i < n; i++) {
         char ip[20];
-        ip_txt(ev[i].client_ip, ip, sizeof ip);
+        if (ev[i].client_ip) ip_txt(ev[i].client_ip, ip, sizeof ip);
+        else snprintf(ip, sizeof ip, "::");   // consulta IPv6 (não guardamos o endereço v6 no histórico)
         b.add(i ? ",[" : "[");
-        b.str(ev[i].name);
+        b.str_bounded(ev[i].name, 64);
         b.add(",\"%s\",\"%s\",%u,%u]", ip, kinds[(int)ev[i].outcome], (unsigned)ev[i].latency_ms, (unsigned)ev[i].unix_time);
     }
     b.add("]");

@@ -57,6 +57,7 @@ void Metrics::reset() {
     drop_socket_client_.store(0, std::memory_order_relaxed);
     drop_socket_upstream_.store(0, std::memory_order_relaxed);
     setup_.store(0, std::memory_order_relaxed);
+    send_errors_.store(0, std::memory_order_relaxed);
     upstream_timeouts_.store(0, std::memory_order_relaxed);
     pending_peak_.store(0, std::memory_order_relaxed);
     lat_.reset();
@@ -85,6 +86,7 @@ MetricsSnapshot Metrics::snapshot() const {
     s.drop_socket_upstream = drop_socket_upstream_.load(std::memory_order_relaxed);
     s.drop_socket = s.drop_socket_client + s.drop_socket_upstream;
     s.setup = setup_.load(std::memory_order_relaxed);
+    s.send_errors = send_errors_.load(std::memory_order_relaxed);
     s.upstream_timeouts = upstream_timeouts_.load(std::memory_order_relaxed);
     s.pending_peak = pending_peak_.load(std::memory_order_relaxed);
     uint32_t n = lat_.count();   // um único denominador para amostras e percentis

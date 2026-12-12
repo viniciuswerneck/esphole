@@ -1,4 +1,5 @@
 #include "net.h"
+#include "sdkconfig.h"
 #include <cstdio>
 #include <cstring>
 #include <ctime>
@@ -23,6 +24,7 @@ static uint32_t s_backoff_ms = 1000;
 static bool s_sntp_started = false;
 static Config s_cfg;
 static volatile bool s_fallback_due = false;
+static bool s_ip6_ll = false;
 
 // ---------- combo de resets (contador na NVS: a RAM RTC não sobrevive ao EN em todas as placas) ----------
 static void set_rst_count(uint8_t v) {
@@ -77,6 +79,20 @@ static void start_ap(bool keep_sta) {
 static void on_event(void*, esp_event_base_t base, int32_t id, void* data) {
     if (base == WIFI_EVENT && id == WIFI_EVENT_STA_START) {
         esp_wifi_connect();
+    } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_CONNECTED) {
+#if CONFIG_LWIP_IPV6
+        // O IDF não cria o link-local sozinho; sem ele não há SLAAC nem como o roteador anunciar o ESP.
+        if (s_sta && !s_ip6_ll) {
+            esp_err_t e = esp_netif_create_ip6_linklocal(s_sta);
+            s_ip6_ll = e == ESP_OK;
+            if (e == ESP_OK) {
+                char b[48];
+                ESP_LOGI(TAG, "IPv6 link-local: %s", net_ip6(b, sizeof b) ? b : "?");
+            } else {
+                ESP_LOGW(TAG, "IPv6 link-local falhou: %s", esp_err_to_name(e));
+            }
+        }
+#endif
     } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
         s_ip = 0;
         if (!s_setup) s_state = s_ever_online ? NetState::Offline : NetState::Connecting;
@@ -163,12 +179,17 @@ uint32_t net_ip() { return s_ip; }
 bool net_ip6(char* out, size_t cap) {
     if (!out || !cap) return false;
     out[0] = 0;
+#if CONFIG_LWIP_IPV6
     if (!s_sta) return false;
     esp_ip6_addr_t a;
     if (esp_netif_get_ip6_global(s_sta, &a) != ESP_OK &&
         esp_netif_get_ip6_linklocal(s_sta, &a) != ESP_OK) return false;
     snprintf(out, cap, IPV6STR, IPV62STR(a));
     return true;
+#else
+    (void)cap;
+    return false;
+#endif
 }
 bool net_time_valid() { return time(nullptr) > 1700000000; }
 void net_enter_setup() { config_erase_wifi(); esp_restart(); }

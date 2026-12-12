@@ -8,17 +8,23 @@ const FailThrottle::Slot* FailThrottle::find(uint32_t ip) const {
 FailThrottle::Slot& FailThrottle::slot_for(uint32_t ip, uint32_t now_ms) {
     for (auto& s : slots_) if (s.used && s.ip == ip) return s;
     for (auto& s : slots_) if (!s.used) { s = Slot{}; s.used = true; s.ip = ip; return s; }
-    // Sem vaga: reaproveita a entrada mais antiga (nunca deixa o atacante sem freio).
-    Slot* oldest = &slots_[0];
+    // Sem vaga: primeiro reaproveita quem não está bloqueado (mais antigo); só então
+    // sacrifica o bloqueio que expira antes, para não derrubar um freio ativo por outro.
+    Slot* victim = nullptr;
     for (auto& s : slots_) {
-        int32_t d = (int32_t)(now_ms - s.last);
-        int32_t od = (int32_t)(now_ms - oldest->last);
-        if (d > od) oldest = &s;
+        bool active = s.until && (int32_t)(s.until - now_ms) > 0;
+        if (!active) {
+            if (!victim || (int32_t)(now_ms - s.last) > (int32_t)(now_ms - victim->last)) victim = &s;
+        }
     }
-    *oldest = Slot{};
-    oldest->used = true;
-    oldest->ip = ip;
-    return *oldest;
+    if (!victim) {
+        victim = &slots_[0];
+        for (auto& s : slots_) if ((int32_t)(s.until - victim->until) < 0) victim = &s;
+    }
+    *victim = Slot{};
+    victim->used = true;
+    victim->ip = ip;
+    return *victim;
 }
 
 bool FailThrottle::blocked(uint32_t ip, uint32_t now_ms) const {

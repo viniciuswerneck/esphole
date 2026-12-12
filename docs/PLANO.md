@@ -27,7 +27,7 @@ Consolidado da análise do projeto (v2, ESP32-WROOM-32 4 MB, ESP-IDF). Objetivo:
 ## 3) Rede / lwIP / Wi-Fi
 - [x] Tunar buffers lwIP/socket UDP: `RECVMBOX` 32 → 64; TCP mantido enxuto por causa da RAM livre (~39 KB).
 - [x] Confirmar que logging no caminho quente não derruba vazão (nenhum log por consulta; só boot/listas/erros).
-- [x] Verificar buffers: `SO_RCVBUF` de 16 KB nos sockets DNS v4/v6 e upstream.
+- [x] Buffers de socket auditados: `SO_RCVBUF` não está habilitado no lwIP (`CONFIG_LWIP_SO_RCVBUF=n`); a fila efetiva é o recvmbox de 64.
 
 ## 4) Bloom / lookup
 - [x] Manter ordem que poupa trabalho: whitelist/rewrite antes do Bloom; cache depois (bloqueio nunca é cacheado).

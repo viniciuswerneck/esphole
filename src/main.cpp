@@ -55,9 +55,10 @@ static void log_metrics() {
              (unsigned)m.queries, (unsigned)m.blocked, (unsigned)m.cached, (unsigned)m.forwarded, (unsigned)m.failed,
              (unsigned)m.rewritten, (unsigned)m.setup, (unsigned)m.drop_parse, (unsigned)m.drop_pending,
              (unsigned)m.drop_statsq);
-    ESP_LOGI(TAG, "metricas: sock_cli=%u sock_up=%u timeouts=%u peak=%u | lat p50=%u p95=%u p99=%u ms | heap=%u min=%u | "
-                  "stack_free_bytes dns=%u stats=%u oled=%u",
-             (unsigned)m.drop_socket_client, (unsigned)m.drop_socket_upstream, (unsigned)m.upstream_timeouts,
+    ESP_LOGI(TAG, "metricas: sock_cli=%u sock_up=%u send_err=%u timeouts=%u peak=%u | lat p50=%u p95=%u p99=%u ms | "
+                  "heap=%u min=%u | stack_free_bytes dns=%u stats=%u oled=%u",
+             (unsigned)m.drop_socket_client, (unsigned)m.drop_socket_upstream, (unsigned)m.send_errors,
+             (unsigned)m.upstream_timeouts,
              (unsigned)m.pending_peak, (unsigned)m.p50_ms, (unsigned)m.p95_ms, (unsigned)m.p99_ms,
              (unsigned)esp_get_free_heap_size(), (unsigned)esp_get_minimum_free_heap_size(),
              task_stack_wm(dns_task_handle()), task_stack_wm(s_stats_task), task_stack_wm(oled_task_handle()));
@@ -121,7 +122,7 @@ extern "C" void app_main(void) {
     bloom_benchmark();
 
     net_start(g_cfg, combo);
-    g_stats_q = xQueueCreate(128, sizeof(QueryEvent));   // rajadas: menos perda de eventos sob carga
+    g_stats_q = xQueueCreate(96, sizeof(QueryEvent));   // +50% de folga sem comprometer o heap (~39 KB livres)
     xTaskCreatePinnedToCore(stats_task, "stats", 4096, nullptr, 5, &s_stats_task, 0);
     dns_set_setup_mode(net_setup_mode());
     dns_start(g_cfg, &g_bloom, g_stats_q);

@@ -97,7 +97,7 @@ static void send_to(int fd, const uint8_t* buf, size_t n, uint32_t ip, uint16_t 
     to.sin_family = AF_INET;
     to.sin_addr.s_addr = ip;
     to.sin_port = port;
-    sendto(fd, buf, n, 0, (sockaddr*)&to, sizeof to);
+    if (sendto(fd, buf, n, 0, (sockaddr*)&to, sizeof to) < 0) g_metrics.inc_send_error();
 }
 
 // Cliente pode ser IPv4 ou IPv6; o mesmo pipeline responde pelo socket de origem.
@@ -106,11 +106,13 @@ static void client_from_sock(PendingClient& c, const sockaddr_storage& ss) {
         const sockaddr_in6* a = (const sockaddr_in6*)&ss;
         c.family = 6;
         c.port = a->sin6_port;
+        c.zone = a->sin6_scope_id;   // obrigatório para responder a link-local
         memcpy(c.addr, &a->sin6_addr, 16);
     } else {
         const sockaddr_in* a = (const sockaddr_in*)&ss;
         c.family = 4;
         c.port = a->sin_port;
+        c.zone = 0;
         memcpy(c.addr, &a->sin_addr, 4);
     }
 }
@@ -129,13 +131,14 @@ static void send_client(const uint8_t* buf, size_t n, const PendingClient& c) {
         to.sin6_family = AF_INET6;
         memcpy(&to.sin6_addr, c.addr, 16);
         to.sin6_port = c.port;
-        sendto(s_client_fd6, buf, n, 0, (sockaddr*)&to, sizeof to);
+        to.sin6_scope_id = c.zone;
+        if (sendto(s_client_fd6, buf, n, 0, (sockaddr*)&to, sizeof to) < 0) g_metrics.inc_send_error();
     } else {
         sockaddr_in to = {};
         to.sin_family = AF_INET;
         memcpy(&to.sin_addr, c.addr, 4);
         to.sin_port = c.port;
-        sendto(s_client_fd, buf, n, 0, (sockaddr*)&to, sizeof to);
+        if (sendto(s_client_fd, buf, n, 0, (sockaddr*)&to, sizeof to) < 0) g_metrics.inc_send_error();
     }
 }
 
@@ -269,9 +272,9 @@ static void drain_upstream_socket() {
         sockaddr_in from;
         socklen_t fl = sizeof from;
         int n = recvfrom(s_up_fd, s_rx, sizeof s_rx, MSG_DONTWAIT, (sockaddr*)&from, &fl);
-        if (n > 0) handle_upstream(s_rx, n, from);
-        else if (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK) g_metrics.inc_drop_socket_upstream();
-        else break;
+        if (n > 0) { handle_upstream(s_rx, n, from); continue; }
+        if (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK) g_metrics.inc_drop_socket_upstream();
+        break;   // EAGAIN/EWOULDBLOCK ou datagrama vazio: fim da rajada
     }
 }
 
@@ -280,9 +283,9 @@ static void drain_client_socket(int fd) {
         sockaddr_storage from;
         socklen_t fl = sizeof from;
         int n = recvfrom(fd, s_rx, sizeof s_rx, MSG_DONTWAIT, (sockaddr*)&from, &fl);
-        if (n > 0) handle_client(s_rx, n, from);
-        else if (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK) g_metrics.inc_drop_socket_client();
-        else break;
+        if (n > 0) { handle_client(s_rx, n, from); continue; }
+        if (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK) g_metrics.inc_drop_socket_client();
+        break;   // EAGAIN/EWOULDBLOCK ou datagrama vazio: fim da rajada
     }
 }
 

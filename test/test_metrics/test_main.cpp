@@ -20,6 +20,7 @@ void test_initial_snapshot_is_zero() {
     TEST_ASSERT_EQUAL_UINT32(0, s.drop_socket_client);
     TEST_ASSERT_EQUAL_UINT32(0, s.drop_socket_upstream);
     TEST_ASSERT_EQUAL_UINT32(0, s.setup);
+    TEST_ASSERT_EQUAL_UINT32(0, s.send_errors);
     TEST_ASSERT_EQUAL_UINT32(0, s.upstream_timeouts);
     TEST_ASSERT_EQUAL_UINT32(0, s.pending_peak);
     TEST_ASSERT_EQUAL_UINT32(0, s.p50_ms);
@@ -42,6 +43,7 @@ void test_counters_increment() {
     m.inc_drop_socket_client();
     m.inc_drop_socket_upstream();
     m.inc_setup();
+    m.inc_send_error();
     m.inc_upstream_timeout();
     MetricsSnapshot s = m.snapshot();
     TEST_ASSERT_EQUAL_UINT32(2, s.queries);
@@ -57,6 +59,7 @@ void test_counters_increment() {
     TEST_ASSERT_EQUAL_UINT32(1, s.drop_socket_client);
     TEST_ASSERT_EQUAL_UINT32(1, s.drop_socket_upstream);
     TEST_ASSERT_EQUAL_UINT32(1, s.setup);
+    TEST_ASSERT_EQUAL_UINT32(1, s.send_errors);
     TEST_ASSERT_EQUAL_UINT32(1, s.upstream_timeouts);
 }
 
@@ -67,6 +70,7 @@ void test_reset_clears_all() {
     m.inc_drop_parse();
     m.inc_upstream_timeout();
     m.inc_setup();
+    m.inc_send_error();
     m.inc_drop_socket_client();
     m.inc_drop_socket_upstream();
     m.latency(10);
@@ -78,6 +82,7 @@ void test_reset_clears_all() {
     TEST_ASSERT_EQUAL_UINT32(0, s.drop_parse);
     TEST_ASSERT_EQUAL_UINT32(0, s.upstream_timeouts);
     TEST_ASSERT_EQUAL_UINT32(0, s.setup);
+    TEST_ASSERT_EQUAL_UINT32(0, s.send_errors);
     TEST_ASSERT_EQUAL_UINT32(0, s.drop_socket);
     TEST_ASSERT_EQUAL_UINT32(0, s.drop_socket_client);
     TEST_ASSERT_EQUAL_UINT32(0, s.drop_socket_upstream);

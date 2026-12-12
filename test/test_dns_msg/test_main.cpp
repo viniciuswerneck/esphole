@@ -67,11 +67,10 @@ void test_parse_drop_qdcount0() {
     Question q; Bytes b = header(1, 0x0100, 0, 0, 0, 0);   // sem pergunta: drop silencioso
     TEST_ASSERT_TRUE(parse(b, q) == ParseResult::Drop);
 }
-void test_parse_drop_name_with_empty_label() {
-    Question q; Bytes b = header(1, 0x0100, 1, 0, 0, 0); b.push_back(0);  // raiz seguida de tipo/classe
-    u16(b, QT_A); u16(b, 1);
-    // raiz é Ok; um label vazio no meio é inválido
-    Bytes c = header(1, 0x0100, 1, 0, 0, 0); c.push_back(2); c.insert(c.end(), {'a','b'}); c.push_back(0); c.push_back(0);
+void test_parse_drop_truncated_after_name() {
+    Question q; Bytes c = header(1, 0x0100, 1, 0, 0, 0);
+    c.push_back(0);          // nome raiz
+    c.push_back(0);          // só 1 byte de qtype+classe: truncado
     TEST_ASSERT_TRUE(parse(c, q) == ParseResult::Drop);
 }
 void test_parse_formerr_qdcount2() { Question q; Bytes b = query("a.com", QT_A); b[5] = 2; TEST_ASSERT_TRUE(parse(b, q) == ParseResult::FormErr); }
@@ -196,7 +195,7 @@ int main() {
     RUN_TEST(test_parse_simple_a); RUN_TEST(test_parse_accepts_edns); RUN_TEST(test_parse_drop_truncated);
     RUN_TEST(test_parse_drop_truncated_qtype); RUN_TEST(test_parse_drop_label_64);
     RUN_TEST(test_parse_drop_compression_in_question); RUN_TEST(test_parse_drop_no_terminator);
-    RUN_TEST(test_parse_drop_response); RUN_TEST(test_parse_root_name_ok); RUN_TEST(test_parse_drop_qdcount0); RUN_TEST(test_parse_drop_name_with_empty_label); RUN_TEST(test_parse_formerr_qdcount2); RUN_TEST(test_parse_max_name_253);
+    RUN_TEST(test_parse_drop_response); RUN_TEST(test_parse_root_name_ok); RUN_TEST(test_parse_drop_qdcount0); RUN_TEST(test_parse_drop_truncated_after_name); RUN_TEST(test_parse_formerr_qdcount2); RUN_TEST(test_parse_max_name_253);
     RUN_TEST(test_header_only_formerr);
     RUN_TEST(test_blocked_a); RUN_TEST(test_blocked_aaaa); RUN_TEST(test_blocked_other_nodata); RUN_TEST(test_blocked_respects_cap);
     RUN_TEST(test_rewrite_a); RUN_TEST(test_servfail_keeps_question);
