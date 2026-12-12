@@ -1,4 +1,5 @@
 #include <cstdio>
+#include <cstring>
 #include <ctime>
 #include "esp_log.h"
 #include "esp_system.h"
@@ -8,6 +9,7 @@
 #include "freertos/queue.h"
 #include "freertos/task.h"
 #include "nvs_flash.h"
+#include "esp_ota_ops.h"
 #include "app.h"
 #include "config.h"
 #include "dns_server.h"
@@ -45,6 +47,7 @@ void app_restart() {
 static void stats_task(void*) {
     esp_task_wdt_add(nullptr);
     uint32_t last_save = uptime_s();
+    bool app_valid = false;
     QueryEvent e;
     while (true) {
         esp_task_wdt_reset();
@@ -57,21 +60,25 @@ static void stats_task(void*) {
         }
         xSemaphoreGive(g_stats_mu);
         dns_set_setup_mode(net_setup_mode());
+        net_poll();
+        if (!app_valid && uptime_s() >= 60 && dns_health().alive) {   // 60 s vivo com DNS rodando
+            esp_ota_mark_app_valid_cancel_rollback();
+            app_valid = true;
+        }
         if (uptime_s() - last_save >= 15 * 60) { app_save_stats(); last_save = uptime_s(); }
     }
 }
 
 static void bloom_benchmark() {
     if (!g_bloom.valid()) return;
-    char name[32];
+    static char names[1000][24];
+    for (int i = 0; i < 1000; i++) snprintf(names[i], sizeof names[i], "host%d.exemplo.com", i);
     int64_t t0 = esp_timer_get_time();
     int hits = 0;
-    for (int i = 0; i < 10000; i++) {
-        int n = snprintf(name, sizeof name, "host%d.exemplo.com", i);
-        hits += g_bloom.contains(name, n);
-    }
-    int64_t dt = esp_timer_get_time() - t0;
-    ESP_LOGI(TAG, "bloom: 10000 consultas em %lld us (%d positivos)", dt, hits);
+    for (int r = 0; r < 10; r++)
+        for (int i = 0; i < 1000; i++) hits += g_bloom.contains(names[i], strlen(names[i]));
+    unsigned dt = (unsigned)(esp_timer_get_time() - t0);
+    ESP_LOGI(TAG, "bloom: 10000 checagens em %u us (%u.%u us cada, %d positivos)", dt, dt / 10000, (dt / 1000) % 10, hits);
 }
 
 extern "C" void app_main(void) {

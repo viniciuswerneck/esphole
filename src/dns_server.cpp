@@ -13,6 +13,8 @@
 #include "pending.h"
 #include "stats.h"
 #include "storage.h"
+#include "net.h"
+#include "esp_heap_caps.h"
 
 static const char* TAG = "dns";
 
@@ -28,9 +30,10 @@ static int s_client_fd = -1, s_up_fd = -1;
 static volatile uint32_t s_pause_until_ms = 0;
 static volatile bool s_reload = true, s_setup = false;
 static volatile uint32_t s_drops = 0;
+static volatile uint32_t s_alive_ms = 0;
 static uint32_t s_new_up[2];
 static volatile int s_new_up_n = -1;
-static uint8_t s_rx[DNS_BUF], s_tx[DNS_BUF];
+static uint8_t s_rx[DNS_BUF + 1], s_tx[DNS_BUF];
 
 static inline uint32_t now_ms() { return (uint32_t)(esp_timer_get_time() / 1000); }
 static uint16_t rng16() { return (uint16_t)esp_random(); }
@@ -42,12 +45,13 @@ uint32_t dns_pause_remaining() {
 }
 void dns_reload_lists() { s_reload = true; }
 void dns_set_setup_mode(bool on) { s_setup = on; }
-void dns_set_upstreams(const uint32_t* ips, int n) { s_new_up[0] = ips[0]; s_new_up[1] = n > 1 ? ips[1] : 0; s_new_up_n = n; }
+void dns_set_upstreams(const uint32_t* ips, int n) { s_new_up[0] = ips[0]; s_new_up[1] = n > 1 ? ips[1] : 0; __sync_synchronize(); s_new_up_n = n; }
 void dns_bloom_detach() { xSemaphoreTake(s_bloom_mu, portMAX_DELAY); s_bloom = nullptr; xSemaphoreGive(s_bloom_mu); }
 void dns_bloom_attach(const BloomView* b) { xSemaphoreTake(s_bloom_mu, portMAX_DELAY); s_bloom = b; xSemaphoreGive(s_bloom_mu); }
 
 DnsHealth dns_health() {
     DnsHealth h;
+    h.alive = s_alive_ms && now_ms() - s_alive_ms < 2000;
     h.upstream_ok = !s_up.all_down();
     const BloomView* b = s_bloom;
     h.bloom_ok = b && b->valid();
@@ -88,14 +92,16 @@ static void forward(Pending* p) {
 
 static void reload_lists() {
     s_reload = false;
-    char* buf = (char*)malloc(LISTS_MAX + 1);
+    const char* txt = nullptr;
     size_t len = 0;
-    if (buf && storage_lists_load(buf, LISTS_MAX + 1, &len)) {
-        parse_lists_blob(buf, len, s_block, s_white, s_rw);
+    if (storage_lists_map(&txt, &len)) {
+        parse_lists_blob(txt, len, s_block, s_white, s_rw);
+        storage_lists_unmap();
         ESP_LOGI(TAG, "listas: %u bloqueados, %u liberados, %u redirecionamentos", (unsigned)s_block.size(),
                  (unsigned)s_white.size(), (unsigned)s_rw.size());
+    } else {
+        ESP_LOGE(TAG, "listas: falha ao ler a particao");
     }
-    free(buf);
 }
 
 static void handle_client(const uint8_t* q_buf, size_t n, const sockaddr_in& from) {
@@ -107,7 +113,7 @@ static void handle_client(const uint8_t* q_buf, size_t n, const sockaddr_in& fro
         send_to(s_client_fd, s_tx, build_header_only(q_buf, RC_FORMERR, s_tx, sizeof s_tx), from.sin_addr.s_addr, from.sin_port);
         return;
     }
-    if (s_setup) {   // portal cativo: tudo aponta para o ESP
+    if (s_setup && net_is_ap_client(from.sin_addr.s_addr)) {   // portal cativo só para quem está no AP
         static const uint32_t ap_ip = PP_HTONL(LWIP_MAKEU32(192, 168, 4, 1));
         send_to(s_client_fd, s_tx, build_rewrite(q_buf, q, ap_ip, s_tx, sizeof s_tx), from.sin_addr.s_addr, from.sin_port);
         return;
@@ -138,7 +144,7 @@ static void handle_client(const uint8_t* q_buf, size_t n, const sockaddr_in& fro
         emit(q.name, from.sin_addr.s_addr, Outcome::Cached, t0);
         return;
     }
-    Pending* p = s_up.count() ? s_pending.alloc(t0, rng16) : nullptr;
+    Pending* p = (s_up.count() && n <= PENDING_QUERY_MAX) ? s_pending.alloc(t0, rng16) : nullptr;
     if (!p) {   // sem upstream ou tabela cheia: SERVFAIL na hora, nunca silêncio
         s_drops++;
         send_to(s_client_fd, s_tx, build_rcode(q_buf, q, RC_SERVFAIL, s_tx, sizeof s_tx), from.sin_addr.s_addr, from.sin_port);
@@ -161,9 +167,19 @@ static void handle_upstream(uint8_t* r, size_t n, const sockaddr_in& from) {
     int ui = s_up.index_of(from.sin_addr.s_addr);
     if (ui < 0) return;
     Pending* p = s_pending.find(get_id(r));
-    if (!p || !response_matches(r, n, p->q)) return;
+    if (!p) return;
+    if (n > DNS_BUF) {   // grande demais para repassar inteira: TC=1 (o cliente repete por outro caminho)
+        s_up.on_success(ui, now_ms());
+        size_t m = build_rcode(p->query, p->q, RC_NOERROR, s_tx, sizeof s_tx);
+        if (m) s_tx[2] |= 0x02;
+        send_to(s_client_fd, s_tx, m, p->client_ip, p->client_port);
+        emit(p->q.name, p->client_ip, Outcome::Forwarded, p->first_ms);
+        s_pending.release(p);
+        return;
+    }
+    if (!response_matches(r, n, p->q)) return;
     s_up.on_success(ui, now_ms());
-    s_cache->put(p->q, r, n, uptime_s());
+    if (heap_caps_get_largest_free_block(MALLOC_CAP_8BIT) > 24 * 1024) s_cache->put(p->q, r, n, uptime_s());
     set_id(r, p->client_id);
     send_to(s_client_fd, r, n, p->client_ip, p->client_port);
     emit(p->q.name, p->client_ip, Outcome::Forwarded, p->first_ms);
@@ -198,12 +214,13 @@ static int open_udp(uint16_t port) {
 static void dns_task(void*) {
     s_client_fd = open_udp(53);
     s_up_fd = open_udp(0);
-    if (s_client_fd < 0 || s_up_fd < 0) { ESP_LOGE(TAG, "falha ao abrir sockets"); vTaskDelete(nullptr); }
+    if (s_client_fd < 0 || s_up_fd < 0) { ESP_LOGE(TAG, "falha ao abrir sockets: reiniciando"); vTaskDelay(pdMS_TO_TICKS(2000)); esp_restart(); }
     esp_task_wdt_add(nullptr);
     ESP_LOGI(TAG, "servidor DNS ativo na porta 53 (nucleo %d)", xPortGetCoreID());
     int maxfd = s_client_fd > s_up_fd ? s_client_fd : s_up_fd;
     while (true) {
         esp_task_wdt_reset();
+        s_alive_ms = now_ms();
         if (s_reload) reload_lists();
         if (s_new_up_n >= 0) { s_up.set(s_new_up, s_new_up_n); s_new_up_n = -1; }
         fd_set rd;

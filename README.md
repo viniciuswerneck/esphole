@@ -5,7 +5,7 @@ e voar num ESP32-WROOM-32 de 4 MB sem PSRAM, com display OLED e botão.
 
 - Atende várias consultas ao mesmo tempo, no núcleo 1, sem travar (até 32 em andamento).
 - Lista com cerca de 520 mil domínios num filtro bloom de ~2 MB lido direto da flash (checagem em microssegundos).
-- Cache das respostas na RAM (96 KB por padrão).
+- Cache das respostas na RAM (64 KB por padrão).
 - Se a internet cair, responde SERVFAIL em menos de 1 s, e o celular ou PC tenta outro DNS sem travar.
 - Painel web em português, portal de configuração do Wi‑Fi e atualização de firmware pelo navegador.
 - OLED 128×64 com 3 telas e descanso; botão BOOT com atalhos.

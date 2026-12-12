@@ -24,7 +24,7 @@ void config_defaults(Config& c) {
     c.upstream[0] = ip4(94, 140, 14, 14);
     c.upstream[1] = ip4(1, 1, 1, 1);
     strncpy(c.ap_pass, ESPHOLE_DEFAULT_AP_PASS, sizeof c.ap_pass - 1);
-    c.cache_kb = 96;
+    c.cache_kb = 64;
 }
 
 static void get_str(nvs_handle_t h, const char* key, char* out, size_t cap) {
@@ -49,7 +49,7 @@ bool config_load(Config& c) {
     nvs_get_u32(h, "up0", &c.upstream[0]);
     nvs_get_u32(h, "up1", &c.upstream[1]);
     nvs_get_u32(h, "ckb", &c.cache_kb);
-    if (c.cache_kb < 16 || c.cache_kb > 128) c.cache_kb = 96;
+    if (c.cache_kb < 16 || c.cache_kb > 128) c.cache_kb = 64;
     if (strlen(c.ap_pass) < 8) strncpy(c.ap_pass, ESPHOLE_DEFAULT_AP_PASS, sizeof c.ap_pass - 1);
     nvs_close(h);
     return true;

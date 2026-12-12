@@ -13,3 +13,5 @@ uint32_t net_ip();                     // IP da estação (ordem de rede), 0 se 
 bool net_time_valid();
 void net_enter_setup();                // apaga o Wi‑Fi e reinicia em modo AP
 int net_rssi();
+void net_poll();                       // chamar periodicamente de uma tarefa (abre o AP de fallback)
+bool net_is_ap_client(uint32_t ip);    // IP na rede 192.168.4.0/24 do portal

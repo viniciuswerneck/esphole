@@ -107,6 +107,24 @@ bool storage_lists_save(const char* text, size_t len) {
     return esp_partition_write(p, 0, &n, 4) == ESP_OK && (len == 0 || esp_partition_write(p, 4, text, len) == ESP_OK);
 }
 
+static esp_partition_mmap_handle_t s_lmap;
+static bool s_lmapped = false;
+bool storage_lists_map(const char** text, size_t* len) {
+    *text = nullptr; *len = 0;
+    const esp_partition_t* p = lists_part();
+    const void* ptr;
+    if (!p || esp_partition_mmap(p, 0, p->size, ESP_PARTITION_MMAP_DATA, &ptr, &s_lmap) != ESP_OK) return false;
+    s_lmapped = true;
+    uint32_t n;
+    memcpy(&n, ptr, 4);
+    if (n == 0xFFFFFFFF) n = 0;
+    if (n > LISTS_MAX) { storage_lists_unmap(); return false; }
+    *text = (const char*)ptr + 4;
+    *len = n;
+    return true;
+}
+void storage_lists_unmap() { if (s_lmapped) { esp_partition_munmap(s_lmap); s_lmapped = false; } }
+
 // ---- estatísticas na NVS ----
 bool storage_stats_save(const Stats& s) {
     size_t n = Stats::saved_size();

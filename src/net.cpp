@@ -16,10 +16,11 @@ static volatile bool s_setup = false;
 static volatile bool s_ever_online = false;
 static volatile uint32_t s_ip = 0;
 static esp_netif_t* s_sta = nullptr;
-static esp_timer_handle_t s_reconnect = nullptr, s_fallback = nullptr, s_rst_clear = nullptr;
+static esp_timer_handle_t s_reconnect = nullptr, s_fallback = nullptr, s_rst_clear = nullptr, s_setup_end = nullptr;
 static uint32_t s_backoff_ms = 1000;
 static bool s_sntp_started = false;
 static Config s_cfg;
+static volatile bool s_fallback_due = false;
 
 // ---------- combo de resets (contador na NVS: a RAM RTC não sobrevive ao EN em todas as placas) ----------
 static void set_rst_count(uint8_t v) {
@@ -59,7 +60,14 @@ static void start_ap(bool keep_sta) {
     esp_wifi_set_mode(keep_sta ? WIFI_MODE_APSTA : WIFI_MODE_AP);
     esp_wifi_set_config(WIFI_IF_AP, &ap);
     s_setup = true;
-    s_state = NetState::SetupAP;
+    if (!keep_sta) s_state = NetState::SetupAP;
+    if (keep_sta && s_cfg.ssid[0]) {   // com rede salva, o portal fecha sozinho em 10 min (queda de energia não prende o ESP)
+        esp_timer_create_args_t a = {};
+        a.callback = [](void*) { ESP_LOGI(TAG, "fim do modo de configuracao"); esp_restart(); };
+        a.name = "setupend";
+        if (!s_setup_end) esp_timer_create(&a, &s_setup_end);
+        esp_timer_start_once(s_setup_end, 10ULL * 60 * 1000 * 1000);
+    }
     ESP_LOGW(TAG, "modo de configuracao: rede %s, http://192.168.4.1", SETUP_SSID);
 }
 
@@ -78,7 +86,6 @@ static void on_event(void*, esp_event_base_t base, int32_t id, void* data) {
         s_ip = ev->ip_info.ip.addr;
         s_backoff_ms = 1000;
         ESP_LOGI(TAG, "conectado: " IPSTR, IP2STR(&ev->ip_info.ip));
-        if (s_setup && !s_ever_online) { ESP_LOGI(TAG, "Wi-Fi voltou: reiniciando no modo normal"); esp_restart(); }
         s_ever_online = true;
         s_state = NetState::Online;
         if (!s_sntp_started) {
@@ -120,7 +127,7 @@ void net_start(const Config& c, bool force_setup) {
     ra.name = "reconn";
     esp_timer_create(&ra, &s_reconnect);
 
-    if (force_setup || !c.ssid[0]) {
+    if (!c.ssid[0]) {
         start_ap(false);
         esp_wifi_start();
         return;
@@ -136,20 +143,23 @@ void net_start(const Config& c, bool force_setup) {
     esp_wifi_set_config(WIFI_IF_STA, &sta);
     esp_wifi_start();
     esp_wifi_set_ps(WIFI_PS_NONE);
+    if (force_setup) { start_ap(true); return; }   // combo de resets: portal + rede salva continua servindo DNS
 
     // 2 min sem conectar desde o boot: abre o AP de configuração e continua tentando a rede salva.
     esp_timer_create_args_t fa = {};
-    fa.callback = [](void*) { if (!s_ever_online) start_ap(true); };
+    fa.callback = [](void*) { if (!s_ever_online) s_fallback_due = true; };
     fa.name = "fallback";
     esp_timer_create(&fa, &s_fallback);
     esp_timer_start_once(s_fallback, 120ULL * 1000 * 1000);
 }
 
+void net_poll() { if (s_fallback_due) { s_fallback_due = false; start_ap(true); } }
 NetState net_state() { return s_state; }
 bool net_setup_mode() { return s_setup; }
 uint32_t net_ip() { return s_ip; }
 bool net_time_valid() { return time(nullptr) > 1700000000; }
 void net_enter_setup() { config_erase_wifi(); esp_restart(); }
+bool net_is_ap_client(uint32_t ip) { const uint8_t* b = (const uint8_t*)&ip; return b[0] == 192 && b[1] == 168 && b[2] == 4; }
 int net_rssi() {
     wifi_ap_record_t ap;
     return esp_wifi_sta_get_ap_info(&ap) == ESP_OK ? ap.rssi : 0;

@@ -12,6 +12,8 @@ bool storage_bloom_end_write();             // grava o cabeçalho por último
 void storage_bloom_abort();
 
 static constexpr size_t LISTS_MAX = 64 * 1024 - 4;
+bool storage_lists_map(const char** text, size_t* len);   // aponta para a flash (sem cópia)
+void storage_lists_unmap();
 bool storage_lists_load(char* buf, size_t cap, size_t* len);
 bool storage_lists_save(const char* text, size_t len);
 

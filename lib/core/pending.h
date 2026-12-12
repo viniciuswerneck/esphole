@@ -7,6 +7,7 @@ static constexpr uint32_t UPSTREAM_TIMEOUT_MS = 450;
 static constexpr uint8_t MAX_TRIES = 2;
 static constexpr uint8_t FAILS_TO_SWITCH = 3;
 static constexpr uint32_t PRIMARY_RETRY_MS = 60000;
+static constexpr size_t PENDING_QUERY_MAX = 512;   // consultas reais têm < 100 bytes; maiores recebem SERVFAIL
 
 struct Pending {
     bool used;
@@ -19,7 +20,7 @@ struct Pending {
     uint32_t first_ms;       // chegada da consulta (para latência)
     uint8_t upstream;
     uint8_t tries;
-    uint8_t query[DNS_BUF];
+    uint8_t query[PENDING_QUERY_MAX];
     uint16_t query_len;
 };
 

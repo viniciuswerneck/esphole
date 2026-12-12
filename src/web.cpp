@@ -21,8 +21,26 @@ static const char* TAG = "web";
 extern const uint8_t index_gz_start[] asm("_binary_index_html_gz_start");
 extern const uint8_t index_gz_end[] asm("_binary_index_html_gz_end");
 static BloomView* s_bloom;
+#include "lwip/sockets.h"
 #define s_setup net_setup_mode()
 
+static uint32_t peer_ip(httpd_req_t* r) {
+    sockaddr_in a = {};
+    socklen_t l = sizeof a;
+    if (getpeername(httpd_req_to_sockfd(r), (sockaddr*)&a, &l) != 0) return 0;
+    return a.sin_addr.s_addr;
+}
+// Portal: só vale para quem está conectado na rede de configuração.
+static bool setup_client(httpd_req_t* r) { return net_setup_mode() && net_is_ap_client(peer_ip(r)); }
+
+// Host precisa ser um IP ou "esphole" (bloqueia DNS rebinding).
+static bool host_ok(httpd_req_t* r) {
+    char h[64];
+    if (httpd_req_get_hdr_value_str(r, "Host", h, sizeof h) != ESP_OK) return true;
+    if (strncmp(h, "esphole", 7) == 0) return true;
+    for (const char* p = h; *p; p++) if (!((*p >= '0' && *p <= '9') || *p == '.' || *p == ':')) return false;
+    return true;
+}
 // ---------- utilidades ----------
 struct Buf {
     char* p; size_t len = 0, cap;
@@ -65,7 +83,12 @@ static esp_err_t send_text(httpd_req_t* r, const char* status, const char* msg) 
 }
 
 static bool authorized(httpd_req_t* r) {
-    if (s_setup) return true;   // no portal, a proteção é a senha da rede de configuração
+    // Escrita exige o cabeçalho X-ESPHole (formulários de outros sites não conseguem mandar sem preflight).
+    char x[4];
+    if (!host_ok(r) || httpd_req_get_hdr_value_str(r, "X-ESPHole", x, sizeof x) != ESP_OK) {
+        send_text(r, "403 Forbidden", "requisicao recusada (falta o cabecalho X-ESPHole)");
+        return false;
+    }
     char hdr[160];
     if (httpd_req_get_hdr_value_str(r, "Authorization", hdr, sizeof hdr) == ESP_OK && strncmp(hdr, "Basic ", 6) == 0) {
         unsigned char dec[100];
@@ -100,21 +123,27 @@ static int read_body(httpd_req_t* r, char* buf, size_t cap) {
     return (int)got;
 }
 
+static bool s_form_too_long;   // marcado quando um campo não cabe no destino
 static bool form_get(const char* body, const char* key, char* out, size_t cap) {
-    if (httpd_query_key_value(body, key, out, cap) != ESP_OK) { out[0] = 0; return false; }
-    // decodifica %XX e +
-    char* w = out;
-    for (const char* s = out; *s; s++) {
+    out[0] = 0;
+    char raw[200];
+    esp_err_t e = httpd_query_key_value(body, key, raw, sizeof raw);
+    if (e == ESP_ERR_HTTPD_RESULT_TRUNC) { s_form_too_long = true; return false; }
+    if (e != ESP_OK) return false;
+    char dec[200], *w = dec;   // decodifica %XX e +
+    for (const char* s = raw; *s; s++) {
         if (*s == '+') *w++ = ' ';
         else if (*s == '%' && s[1] && s[2]) { char h[3] = {s[1], s[2], 0}; *w++ = (char)strtol(h, nullptr, 16); s += 2; }
         else *w++ = *s;
     }
     *w = 0;
+    if ((size_t)(w - dec) >= cap) { s_form_too_long = true; return false; }
+    memcpy(out, dec, (size_t)(w - dec) + 1);
     return true;
 }
 
 static void restart_later() {
-    xTaskCreate([](void*) { vTaskDelay(pdMS_TO_TICKS(800)); app_restart(); }, "rst", 2048, nullptr, 5, nullptr);
+    xTaskCreate([](void*) { vTaskDelay(pdMS_TO_TICKS(800)); app_restart(); }, "rst", 3072, nullptr, 5, nullptr);
 }
 
 // ---------- leitura ----------
@@ -131,7 +160,7 @@ static esp_err_t h_stats(httpd_req_t* r) {
     char ip[20], gw[20], mask[20], u0[20], u1[20];
     ip_txt(net_ip(), ip, sizeof ip);
     b.add("{\"version\":\"%s\",\"uptime\":%u,\"heap\":%u,\"setup\":%s,\"ip\":\"%s\",\"rssi\":%d,", ESPHOLE_VERSION,
-          (unsigned)uptime_s(), (unsigned)esp_get_free_heap_size(), s_setup ? "true" : "false", ip, net_rssi());
+          (unsigned)uptime_s(), (unsigned)esp_get_free_heap_size(), setup_client(r) ? "true" : "false", ip, net_rssi());
     b.add("\"upstream_ok\":%s,\"bloom_ok\":%s,\"bloom_count\":%u,\"paused\":%u,\"pending\":%d,\"drops\":%u,",
           h.upstream_ok ? "true" : "false", h.bloom_ok ? "true" : "false",
           h.bloom_ok && s_bloom ? (unsigned)s_bloom->header().count : 0u, (unsigned)dns_pause_remaining(), h.pending,
@@ -183,30 +212,31 @@ static esp_err_t h_recent(httpd_req_t* r) {
 }
 
 static esp_err_t h_lists_get(httpd_req_t* r) {
-    char* buf = (char*)malloc(LISTS_MAX + 1);
-    if (!buf) return send_text(r, "500 Internal Server Error", "sem memoria");
-    size_t len = 0;
-    storage_lists_load(buf, LISTS_MAX + 1, &len);
+    const char* txt;
+    size_t len;
+    if (!storage_lists_map(&txt, &len)) return send_text(r, "500 Internal Server Error", "falha ao ler");
     httpd_resp_set_type(r, "text/plain; charset=utf-8");
-    esp_err_t e = httpd_resp_send(r, buf, len);
-    free(buf);
+    esp_err_t e = httpd_resp_send(r, txt, len);
+    storage_lists_unmap();
     return e;
 }
 
 // ---------- escrita (com senha) ----------
 static esp_err_t h_lists_put(httpd_req_t* r) {
     if (!authorized(r)) return ESP_OK;
-    char* buf = (char*)malloc(LISTS_MAX + 1);
+    if (r->content_len > LISTS_MAX) return send_text(r, "413 Payload Too Large", "lista grande demais (max 64 KB)");
+    size_t cap = r->content_len + 256;
+    char* buf = (char*)malloc(cap);
     if (!buf) return send_text(r, "500 Internal Server Error", "sem memoria");
-    int n = read_body(r, buf, LISTS_MAX + 1);
+    int n = read_body(r, buf, cap);
     esp_err_t e;
     if (n < 0) e = send_text(r, "413 Payload Too Large", "lista grande demais (max 64 KB)");
     else {
         // normaliza (descarta linhas inválidas) antes de gravar
         DomainSet* bl = new DomainSet(); DomainSet* wl = new DomainSet(); RewriteMap* rw = new RewriteMap();
         parse_lists_blob(buf, n, *bl, *wl, *rw);
-        size_t out = serialize_lists(*bl, *wl, *rw, buf, LISTS_MAX + 1);
-        bool ok = storage_lists_save(buf, out);
+        size_t out = serialize_lists(*bl, *wl, *rw, buf, cap);
+        bool ok = (out > 0 || (bl->size() + wl->size() + rw->size()) == 0) && storage_lists_save(buf, out);
         delete bl; delete wl; delete rw;
         if (ok) dns_reload_lists();
         e = ok ? send_text(r, "200 OK", "ok") : send_text(r, "500 Internal Server Error", "falha ao gravar");
@@ -237,6 +267,7 @@ static esp_err_t h_settings(httpd_req_t* r) {
     if (read_body(r, body, sizeof body) < 0) return send_text(r, "400 Bad Request", "corpo invalido");
     Config c = g_cfg;
     char v[40];
+    s_form_too_long = false;
     form_get(body, "static", v, sizeof v);
     c.static_ip = v[0] == '1';
     if (c.static_ip && (!parse_ip_field(body, "ip", &c.ip, true) || !parse_ip_field(body, "mask", &c.mask, true) ||
@@ -245,12 +276,15 @@ static esp_err_t h_settings(httpd_req_t* r) {
     uint32_t up0 = 0, up1 = 0;
     if (!parse_ip_field(body, "up0", &up0, true) || !parse_ip_field(body, "up1", &up1, false))
         return send_text(r, "400 Bad Request", "DNS upstream invalido");
+    if (up0 == net_ip() || up1 == net_ip() || (c.static_ip && (up0 == c.ip || up1 == c.ip)))
+        return send_text(r, "400 Bad Request", "o upstream nao pode ser o proprio ESP Hole");
     c.upstream[0] = up0; c.upstream[1] = up1;
     if (form_get(body, "cache_kb", v, sizeof v) && v[0]) { int k = atoi(v); if (k >= 16 && k <= 128) c.cache_kb = k; }
     if (form_get(body, "admin_pass", v, sizeof v) && v[0]) {
         if (strlen(v) < 8 || strlen(v) > 32) return send_text(r, "400 Bad Request", "senha precisa ter de 8 a 32 caracteres");
         strcpy(c.admin_pass, v);
     }
+    if (s_form_too_long) return send_text(r, "400 Bad Request", "algum campo e longo demais");
     if (!config_save(c)) return send_text(r, "500 Internal Server Error", "falha ao gravar");
     send_text(r, "200 OK", "salvo; reiniciando");
     restart_later();
@@ -320,6 +354,7 @@ static esp_err_t h_bloom(httpd_req_t* r) {
 
 // ---------- portal de configuração ----------
 static esp_err_t h_scan(httpd_req_t* r) {
+    if (!setup_client(r)) return send_text(r, "403 Forbidden", "so no modo de configuracao");
     wifi_mode_t mode;
     esp_wifi_get_mode(&mode);
     if (mode == WIFI_MODE_AP) esp_wifi_set_mode(WIFI_MODE_APSTA);
@@ -337,10 +372,11 @@ static esp_err_t h_scan(httpd_req_t* r) {
 }
 
 static esp_err_t h_setup(httpd_req_t* r) {
-    if (!s_setup) return send_text(r, "403 Forbidden", "fora do modo de configuracao");
+    if (!setup_client(r)) return send_text(r, "403 Forbidden", "fora do modo de configuracao");
     char body[512];
     if (read_body(r, body, sizeof body) < 0) return send_text(r, "400 Bad Request", "corpo invalido");
     Config c = g_cfg;
+    s_form_too_long = false;
     if (!form_get(body, "ssid", c.ssid, sizeof c.ssid) || !c.ssid[0]) return send_text(r, "400 Bad Request", "informe a rede");
     form_get(body, "pass", c.pass, sizeof c.pass);
     char v[40];
@@ -353,6 +389,7 @@ static esp_err_t h_setup(httpd_req_t* r) {
         if (strlen(v) < 8 || strlen(v) > 32) return send_text(r, "400 Bad Request", "senha precisa ter de 8 a 32 caracteres");
         strcpy(c.admin_pass, v);
     }
+    if (s_form_too_long) return send_text(r, "400 Bad Request", "algum campo e longo demais");
     if (!config_save(c)) return send_text(r, "500 Internal Server Error", "falha ao gravar");
     send_text(r, "200 OK", "salvo; reiniciando");
     restart_later();
@@ -360,7 +397,7 @@ static esp_err_t h_setup(httpd_req_t* r) {
 }
 
 static esp_err_t h_not_found(httpd_req_t* r, httpd_err_code_t) {
-    if (s_setup) {   // portal cativo: qualquer URL leva ao formulário
+    if (setup_client(r)) {   // portal cativo: qualquer URL leva ao formulário
         httpd_resp_set_status(r, "302 Found");
         httpd_resp_set_hdr(r, "Location", "http://192.168.4.1/");
         return httpd_resp_send(r, nullptr, 0);

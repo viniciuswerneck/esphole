@@ -5,7 +5,7 @@
 #include "bloom.h"
 #include "config.h"
 
-struct DnsHealth { bool upstream_ok; bool bloom_ok; int pending; uint32_t drops; uint32_t cache_entries; uint32_t cache_kb; };
+struct DnsHealth { bool alive; bool upstream_ok; bool bloom_ok; int pending; uint32_t drops; uint32_t cache_entries; uint32_t cache_kb; };
 
 void dns_start(const Config& c, const BloomView* bloom, QueueHandle_t stats_q);
 void dns_pause(uint32_t seconds);              // 0 = reativa
