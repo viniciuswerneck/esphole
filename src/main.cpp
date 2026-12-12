@@ -18,6 +18,7 @@
 #include "buttons.h"
 #include "web.h"
 #include "storage.h"
+#include "metrics.h"
 #include "sdcard.h"
 
 static const char* TAG = "main";
@@ -27,6 +28,7 @@ Stats g_stats;
 SemaphoreHandle_t g_stats_mu;
 static BloomView g_bloom;
 static QueueHandle_t g_stats_q;
+static TaskHandle_t s_stats_task = nullptr;
 
 uint32_t uptime_s() { return (uint32_t)(esp_timer_get_time() / 1000000); }
 uint32_t now_unix_or_uptime() { return net_time_valid() ? (uint32_t)time(nullptr) : uptime_s(); }
@@ -42,6 +44,21 @@ void app_restart() {
     app_save_stats();
     vTaskDelay(pdMS_TO_TICKS(200));
     esp_restart();
+}
+
+TaskHandle_t stats_task_handle() { return s_stats_task; }
+
+static void log_metrics() {
+    MetricsSnapshot m = g_metrics.snapshot();
+    ESP_LOGI(TAG,
+             "metricas: q=%u blk=%u cache=%u fwd=%u fail=%u rewr=%u | drop parse=%u pend=%u statsq=%u sock=%u | "
+             "timeouts=%u peak=%u | lat p50=%u p95=%u p99=%u ms | heap=%u min=%u | stack dns=%u stats=%u oled=%u",
+             (unsigned)m.queries, (unsigned)m.blocked, (unsigned)m.cached, (unsigned)m.forwarded, (unsigned)m.failed,
+             (unsigned)m.rewritten, (unsigned)m.drop_parse, (unsigned)m.drop_pending, (unsigned)m.drop_statsq,
+             (unsigned)m.drop_socket, (unsigned)m.upstream_timeouts, (unsigned)m.pending_peak, (unsigned)m.p50_ms,
+             (unsigned)m.p95_ms, (unsigned)m.p99_ms, (unsigned)esp_get_free_heap_size(),
+             (unsigned)esp_get_minimum_free_heap_size(), task_stack_wm(dns_task_handle()), task_stack_wm(s_stats_task),
+             task_stack_wm(oled_task_handle()));
 }
 
 // Núcleo 0: consome eventos do DNS, vira a hora e grava a cada 15 min.
@@ -66,7 +83,7 @@ static void stats_task(void*) {
             esp_ota_mark_app_valid_cancel_rollback();
             app_valid = true;
         }
-        if (uptime_s() - last_save >= 15 * 60) { app_save_stats(); last_save = uptime_s(); }
+        if (uptime_s() - last_save >= 15 * 60) { app_save_stats(); last_save = uptime_s(); log_metrics(); }
     }
 }
 
@@ -103,7 +120,7 @@ extern "C" void app_main(void) {
 
     net_start(g_cfg, combo);
     g_stats_q = xQueueCreate(64, sizeof(QueryEvent));
-    xTaskCreatePinnedToCore(stats_task, "stats", 4096, nullptr, 5, nullptr, 0);
+    xTaskCreatePinnedToCore(stats_task, "stats", 4096, nullptr, 5, &s_stats_task, 0);
     dns_set_setup_mode(net_setup_mode());
     dns_start(g_cfg, &g_bloom, g_stats_q);
     web_start(net_setup_mode(), &g_bloom);

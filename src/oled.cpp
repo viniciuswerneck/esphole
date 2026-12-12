@@ -14,6 +14,7 @@
 #include "net.h"
 
 static const char* TAG = "oled";
+static TaskHandle_t s_task = nullptr;
 static i2c_master_dev_handle_t s_dev;
 static uint8_t s_fb[1 + 1024];          // 0x40 + 128x64/8
 static uint8_t* const fb = s_fb + 1;
@@ -250,7 +251,7 @@ bool oled_start() {
     cmd1(0xAF);
     s_on = true;
     s_last_activity = s_screen_changed = ms();
-    xTaskCreatePinnedToCore(oled_task, "oled", 3072, nullptr, 3, nullptr, 0);
+    xTaskCreatePinnedToCore(oled_task, "oled", 3072, nullptr, 3, &s_task, 0);
     ESP_LOGI(TAG, "oled: ok");
     return true;
 }
@@ -260,6 +261,7 @@ void oled_wake(uint32_t seconds) {
     if (seconds) s_wake_until = now + seconds * 1000;
     else s_last_activity = now;
 }
+TaskHandle_t oled_task_handle() { return s_task; }
 bool oled_is_on() { return s_on; }
 void oled_next_screen() { s_last_activity = ms(); s_screen = (s_screen + 1) % 3; s_screen_changed = ms(); s_system_until = 0; }
 void oled_show_system() { s_last_activity = ms(); s_system_until = ms() + 10000; }

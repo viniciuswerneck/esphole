@@ -15,7 +15,9 @@
 #include "dns_server.h"
 #include "lists.h"
 #include "net.h"
+#include "oled.h"
 #include "storage.h"
+#include "metrics.h"
 
 static const char* TAG = "web";
 extern const uint8_t index_gz_start[] asm("_binary_index_html_gz_start");
@@ -155,7 +157,7 @@ static esp_err_t h_index(httpd_req_t* r) {
 }
 
 static esp_err_t h_stats(httpd_req_t* r) {
-    Buf b(6144);
+    Buf b(8192);
     DnsHealth h = dns_health();
     char ip[20], gw[20], mask[20], u0[20], u1[20];
     ip_txt(net_ip(), ip, sizeof ip);
@@ -166,6 +168,17 @@ static esp_err_t h_stats(httpd_req_t* r) {
           h.bloom_ok && s_bloom ? (unsigned)s_bloom->header().count : 0u, (unsigned)dns_pause_remaining(), h.pending,
           (unsigned)h.drops);
     b.add("\"cache_entries\":%u,\"cache_kb\":%u,", (unsigned)h.cache_entries, (unsigned)h.cache_kb);
+    MetricsSnapshot m = g_metrics.snapshot();
+    b.add("\"metrics\":{\"queries\":%u,\"blocked\":%u,\"cached\":%u,\"forwarded\":%u,\"rewritten\":%u,\"failed\":%u,"
+          "\"drop_parse\":%u,\"drop_pending\":%u,\"drop_statsq\":%u,\"drop_socket\":%u,\"upstream_timeouts\":%u,"
+          "\"pending_peak\":%u,\"lat_samples\":%u,\"p50_ms\":%u,\"p95_ms\":%u,\"p99_ms\":%u},",
+          (unsigned)m.queries, (unsigned)m.blocked, (unsigned)m.cached, (unsigned)m.forwarded, (unsigned)m.rewritten,
+          (unsigned)m.failed, (unsigned)m.drop_parse, (unsigned)m.drop_pending, (unsigned)m.drop_statsq,
+          (unsigned)m.drop_socket, (unsigned)m.upstream_timeouts, (unsigned)m.pending_peak,
+          (unsigned)m.latency_samples, (unsigned)m.p50_ms, (unsigned)m.p95_ms, (unsigned)m.p99_ms);
+    b.add("\"heap_min\":%u,\"stacks\":{\"dns\":%u,\"stats\":%u,\"oled\":%u},",
+          (unsigned)esp_get_minimum_free_heap_size(), task_stack_wm(dns_task_handle()), task_stack_wm(stats_task_handle()),
+          task_stack_wm(oled_task_handle()));
     ip_txt(g_cfg.ip, ip, sizeof ip); ip_txt(g_cfg.gw, gw, sizeof gw); ip_txt(g_cfg.mask, mask, sizeof mask);
     ip_txt(g_cfg.upstream[0], u0, sizeof u0); ip_txt(g_cfg.upstream[1], u1, sizeof u1);
     b.add("\"settings\":{\"static\":%s,\"ip\":\"%s\",\"mask\":\"%s\",\"gw\":\"%s\",\"up0\":\"%s\",\"up1\":\"%s\",\"cache_kb\":%u,\"ssid\":",
