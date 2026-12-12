@@ -1,1 +1,164 @@
-<!DOCTYPE html><html lang="pt-BR"><meta charset="utf-8"><title>ESP Hole</title><h1>ESP Hole</h1></html>
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ESP Hole</title>
+<style>
+:root{--bg:#0f1218;--card:#181c25;--line:#262c38;--txt:#e6e9ef;--mut:#8a93a6;--acc:#3ddc97;--bad:#ff6b6b;--warn:#ffc857;--blue:#5aa9ff}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--txt);font:15px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+header{display:flex;align-items:center;gap:12px;padding:16px 20px;border-bottom:1px solid var(--line)}
+header h1{font-size:20px;margin:0}.dot{width:10px;height:10px;border-radius:50%;background:var(--mut);display:inline-block;margin-right:6px}
+.ok .dot{background:var(--acc)}.warn .dot{background:var(--warn)}.bad .dot{background:var(--bad)}
+#status{color:var(--mut);font-size:14px}main{max-width:1100px;margin:0 auto;padding:16px;display:grid;gap:16px}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px}
+.card h2{font-size:13px;font-weight:600;color:var(--mut);margin:0 0 6px;text-transform:uppercase;letter-spacing:.04em}
+.big{font-size:28px;font-weight:700;font-variant-numeric:tabular-nums}.sub{color:var(--mut);font-size:13px}
+.bar{height:6px;background:var(--line);border-radius:3px;margin-top:8px;overflow:hidden}.bar i{display:block;height:100%;background:var(--acc)}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px}
+table{width:100%;border-collapse:collapse;font-size:14px}td{padding:6px 4px;border-bottom:1px solid var(--line);word-break:break-all}
+td.n{text-align:right;font-variant-numeric:tabular-nums;color:var(--mut);white-space:nowrap}
+button,.btn{background:#232937;color:var(--txt);border:1px solid var(--line);border-radius:8px;padding:7px 12px;font:inherit;cursor:pointer}
+button:hover{border-color:var(--blue)}button.pri{background:var(--acc);color:#04150d;border-color:var(--acc);font-weight:600}
+button.sm{padding:2px 8px;font-size:12px}button.danger{border-color:#5a2b2b;color:var(--bad)}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+input,select,textarea{background:#11151d;color:var(--txt);border:1px solid var(--line);border-radius:8px;padding:8px;font:inherit;width:100%}
+textarea{min-height:220px;font-family:ui-monospace,Menlo,monospace;font-size:13px}label{display:block;font-size:13px;color:var(--mut);margin:8px 0 4px}
+canvas{width:100%;height:180px}.legend{display:flex;gap:14px;font-size:12px;color:var(--mut)}.legend b{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:4px;vertical-align:-1px}
+.tag{font-size:11px;padding:1px 6px;border-radius:6px;background:#232937;color:var(--mut)}.tag.bloqueada{color:var(--bad)}.tag.cache{color:var(--blue)}
+details>summary{cursor:pointer;color:var(--mut)}#msg{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:#232937;border:1px solid var(--line);padding:10px 16px;border-radius:10px;display:none}
+.hide{display:none!important}.formgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:0 12px}
+</style>
+</head>
+<body>
+<header id="hdr"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#3ddc97" stroke-width="2"><path d="M12 2l8 4v6c0 5-3.5 8.5-8 10-4.5-1.5-8-5-8-10V6z"/><path d="M8.5 12l2.5 2.5 4.5-5"/></svg>
+<h1>ESP Hole</h1><span id="status"><span class="dot"></span>carregando…</span></header>
+
+<main id="setup" class="hide">
+<div class="card"><h2>Configurar Wi‑Fi</h2>
+<p class="sub">Escolha a rede onde o ESP Hole vai trabalhar. Depois de salvar ele reinicia e entra nessa rede.</p>
+<form id="fsetup">
+<label>Rede</label><div class="row"><select id="ssidsel" style="flex:1"></select><button type="button" id="rescan">Procurar</button></div>
+<input name="ssid" id="ssid" placeholder="ou digite o nome da rede" style="margin-top:6px">
+<label>Senha da rede</label><input name="pass" type="password" autocomplete="off">
+<label><input type="checkbox" name="static" value="1" style="width:auto"> Usar IP fixo (recomendado para servir de DNS)</label>
+<div class="formgrid"><div><label>IP</label><input name="ip" placeholder="192.168.0.200"></div><div><label>Máscara</label><input name="mask" value="255.255.255.0"></div><div><label>Gateway</label><input name="gw" placeholder="192.168.0.1"></div></div>
+<label>Senha do painel (8+ caracteres; vazio = mesma da rede de configuração)</label><input name="admin_pass" type="password" autocomplete="new-password">
+<div class="row" style="margin-top:12px"><button class="pri">Salvar e reiniciar</button></div>
+</form></div>
+</main>
+
+<main id="dash" class="hide">
+<section class="cards">
+<div class="card"><h2>Consultas (24 h)</h2><div class="big" id="c_q">–</div><div class="sub" id="c_qps"></div></div>
+<div class="card"><h2>Bloqueadas (24 h)</h2><div class="big" id="c_b">–</div><div class="sub" id="c_tot"></div></div>
+<div class="card"><h2>Taxa de bloqueio</h2><div class="big" id="c_p">–</div><div class="bar"><i id="c_bar" style="width:0"></i></div></div>
+<div class="card"><h2>Tempo médio</h2><div class="big" id="c_l">–</div><div class="sub" id="c_cache"></div></div>
+<div class="card"><h2>Lista de bloqueio</h2><div class="big" id="c_bl">–</div><div class="sub" id="c_up"></div></div>
+</section>
+
+<div class="card"><div class="row" style="justify-content:space-between"><h2>Últimas 24 horas</h2>
+<div class="legend"><span><b style="background:#5aa9ff"></b>consultas</span><span><b style="background:#ff6b6b"></b>bloqueadas</span></div></div>
+<canvas id="chart"></canvas></div>
+
+<section class="grid2">
+<div class="card"><h2>Mais consultados</h2><table id="t_q"></table></div>
+<div class="card"><h2>Mais bloqueados</h2><table id="t_b"></table></div>
+</section>
+
+<div class="card"><div class="row" style="justify-content:space-between"><h2>Pausar bloqueio</h2><span class="sub" id="pz"></span></div>
+<div class="row"><button data-p="5">5 min</button><button data-p="30">30 min</button><button data-p="60">1 hora</button><button data-p="0" class="pri">Reativar</button></div></div>
+
+<div class="card"><details id="d_rec"><summary>Consultas recentes</summary><table id="t_r" style="margin-top:8px"></table></details></div>
+
+<div class="card"><details id="d_lists"><summary>Minhas listas (bloquear, liberar, redirecionar)</summary>
+<p class="sub">Uma regra por linha: <code>B dominio.com</code> bloqueia, <code>W dominio.com</code> libera, <code>R nome,192.168.0.10</code> redireciona. Use <code>*.dominio.com</code> para incluir subdomínios.</p>
+<textarea id="lists" spellcheck="false"></textarea><div class="row" style="margin-top:8px"><button class="pri" id="savelists">Salvar listas</button></div>
+</details></div>
+
+<div class="card"><details><summary>Configurações</summary>
+<form id="fset"><div class="formgrid">
+<div><label>DNS upstream 1</label><input name="up0"></div><div><label>DNS upstream 2</label><input name="up1"></div>
+<div><label>Cache (KB, 16–128)</label><input name="cache_kb" type="number" min="16" max="128"></div></div>
+<label><input type="checkbox" name="static" value="1" style="width:auto"> IP fixo</label>
+<div class="formgrid"><div><label>IP</label><input name="ip"></div><div><label>Máscara</label><input name="mask"></div><div><label>Gateway</label><input name="gw"></div></div>
+<label>Nova senha do painel (vazio = não muda)</label><input name="admin_pass" type="password" autocomplete="new-password">
+<div class="row" style="margin-top:12px"><button class="pri">Salvar e reiniciar</button><span class="sub" id="wifi"></span></div></form>
+</details></div>
+
+<div class="card"><details><summary>Sistema</summary><p class="sub" id="sys"></p>
+<label>Atualizar firmware (firmware.bin)</label><div class="row"><input type="file" id="fw" accept=".bin" style="flex:1"><button id="upfw">Enviar</button></div>
+<label>Trocar lista de bloqueio (bloom.bin gerado por tools/build_bloom.py)</label><div class="row"><input type="file" id="bl" accept=".bin" style="flex:1"><button id="upbl">Enviar</button></div>
+<div class="row" style="margin-top:12px"><button class="danger" id="reboot">Reiniciar</button></div></details></div>
+</main>
+<div id="msg"></div>
+<script>
+const $=s=>document.querySelector(s),fmt=n=>Number(n).toLocaleString('pt-BR');
+let S=null,listsLoaded=false;
+function toast(t){const m=$('#msg');m.textContent=t;m.style.display='block';clearTimeout(m._t);m._t=setTimeout(()=>m.style.display='none',3500)}
+async function api(url,opt={}){const r=await fetch(url,Object.assign({credentials:'same-origin'},opt));const t=await r.text();if(!r.ok)throw new Error(t||r.status);return t}
+function el(tag,txt,cls){const e=document.createElement(tag);if(txt!=null)e.textContent=txt;if(cls)e.className=cls;return e}
+function form(f){return new URLSearchParams(new FormData(f)).toString()}
+
+function setStatus(s){const st=$('#status');let c='ok',t='Protegendo sua rede';
+ if(s.setup){c='warn';t='Modo de configuração'}else if(!s.upstream_ok){c='bad';t='Sem internet (upstream fora)'}
+ else if(s.paused){c='warn';t='Pausado — volta em '+Math.ceil(s.paused/60)+' min'}else if(!s.bloom_ok){c='warn';t='Lista de bloqueio ausente'}
+ $('#hdr').className=c;st.innerHTML='';st.append(el('span',null,'dot'),t)}
+
+function table(id,rows,kind){const t=$(id);t.innerHTML='';
+ if(!rows.length){const tr=t.insertRow();tr.insertCell().append(el('span','nada ainda','sub'));return}
+ for(const [name,count] of rows){const tr=t.insertRow();tr.insertCell().textContent=name;const n=tr.insertCell();n.className='n';n.textContent=fmt(count);
+  const b=el('button',kind=='b'?'Liberar':'Bloquear','sm');b.onclick=()=>addRule(kind=='b'?'W':'B',name);tr.insertCell().append(b)}}
+
+function chart(h){const c=$('#chart'),d=devicePixelRatio||1,W=c.clientWidth,H=c.clientHeight;c.width=W*d;c.height=H*d;const x=c.getContext('2d');x.scale(d,d);
+ const max=Math.max(4,...h.map(v=>v[0])),step=Math.pow(10,Math.floor(Math.log10(max))),top=Math.ceil(max/step)*step;const L=40,B=18,w=(W-L)/24;
+ x.font='11px system-ui';x.fillStyle='#8a93a6';x.strokeStyle='#262c38';
+ for(let i=0;i<=4;i++){const y=(H-B)*(1-i/4)+.5;x.beginPath();x.moveTo(L,y);x.lineTo(W,y);x.stroke();x.fillText(fmt(Math.round(top*i/4)),2,y+4)}
+ const now=new Date().getHours();
+ h.forEach((v,i)=>{const hq=(H-B)*v[0]/top,hb=(H-B)*v[1]/top,X=L+i*w+2;x.fillStyle='#5aa9ff';x.fillRect(X,H-B-hq,w-4,hq);x.fillStyle='#ff6b6b';x.fillRect(X,H-B-hb,w-4,hb);
+  if(i%4==3){x.fillStyle='#8a93a6';x.fillText(((now-23+i+24)%24)+'h',X,H-4)}})}
+
+function render(s){S=s;setStatus(s);
+ if(s.setup){$('#setup').classList.remove('hide');$('#dash').classList.add('hide');return}
+ $('#dash').classList.remove('hide');$('#setup').classList.add('hide');
+ const p=s.day_q?100*s.day_b/s.day_q:0;
+ $('#c_q').textContent=fmt(s.day_q);$('#c_qps').textContent=s.qps+' por segundo agora';
+ $('#c_b').textContent=fmt(s.day_b);$('#c_tot').textContent=fmt(s.blocked)+' desde sempre';
+ $('#c_p').textContent=p.toFixed(1).replace('.',',')+'%';$('#c_bar').style.width=Math.min(100,p)+'%';
+ $('#c_l').textContent=s.avg_ms.toFixed(0)+' ms';$('#c_cache').textContent='cache: '+fmt(s.cache_entries)+' respostas ('+s.cache_kb+' KB)';
+ $('#c_bl').textContent=s.bloom_ok?fmt(s.bloom_count):'ausente';$('#c_up').textContent=s.upstream_ok?'upstream ok':'upstream FORA';
+ $('#pz').textContent=s.paused?'pausado, volta em '+Math.ceil(s.paused/60)+' min':'';
+ chart(s.hours);table('#t_q',s.top_q,'q');table('#t_b',s.top_b,'b');
+ const up=s.uptime;$('#sys').textContent=`Versão ${s.version} · ligado há ${Math.floor(up/86400)}d ${Math.floor(up/3600)%24}h ${Math.floor(up/60)%60}min · memória livre ${Math.round(s.heap/1024)} KB · sinal ${s.rssi} dBm · pendentes ${s.pending} · descartes ${s.drops}`;
+ const f=$('#fset');if(!f._filled){const st=s.settings;f.up0.value=st.up0;f.up1.value=st.up1=='0.0.0.0'?'':st.up1;f.cache_kb.value=st.cache_kb;f.static.checked=st.static;
+  f.ip.value=st.static?st.ip:'';f.mask.value=st.mask;f.gw.value=st.static?st.gw:'';$('#wifi').textContent='Wi‑Fi: '+st.ssid;f._filled=true}}
+
+async function refresh(){try{render(JSON.parse(await api('/api/stats')))}catch(e){$('#hdr').className='bad';$('#status').textContent='sem conexão com o ESP'}
+ if($('#d_rec').open)loadRecent()}
+async function loadRecent(){const r=JSON.parse(await api('/api/recent')),t=$('#t_r');t.innerHTML='';
+ for(const [n,ip,k,ms] of r){const tr=t.insertRow();tr.insertCell().textContent=n;tr.insertCell().append(el('span',k,'tag '+k));const c=tr.insertCell();c.className='n';c.textContent=ip+' · '+ms+' ms'}}
+async function loadLists(){$('#lists').value=await api('/api/lists');listsLoaded=true}
+async function addRule(k,name){if(!confirm((k=='B'?'Bloquear ':'Liberar ')+name+'?'))return;
+ let t=await api('/api/lists');t=t.split('\n').filter(l=>l.trim()&&l.slice(2)!=name).join('\n')+'\n'+k+' '+name+'\n';
+ try{await api('/api/lists',{method:'PUT',body:t});toast(k=='B'?'Bloqueado':'Liberado');if(listsLoaded)loadLists()}catch(e){toast('Erro: '+e.message)}}
+async function upload(file,url,label){if(!file)return toast('Escolha um arquivo');toast('Enviando '+label+'…');
+ try{toast(await api(url,{method:'POST',body:file}))}catch(e){toast('Erro: '+e.message)}}
+async function scan(){const s=$('#ssidsel');s.innerHTML='<option>procurando…</option>';
+ try{const r=JSON.parse(await api('/api/scan'));s.innerHTML='';s.append(new Option('— escolha —',''));
+  for(const [n,rssi] of r)if(n)s.append(new Option(n+'  ('+rssi+' dBm)',n))}catch(e){s.innerHTML='<option value="">falhou</option>'}}
+
+$('#ssidsel').onchange=e=>{if(e.target.value)$('#ssid').value=e.target.value};$('#rescan').onclick=scan;
+$('#fsetup').onsubmit=async e=>{e.preventDefault();try{toast(await api('/api/setup',{method:'POST',body:form(e.target)}))}catch(x){toast('Erro: '+x.message)}};
+$('#fset').onsubmit=async e=>{e.preventDefault();if(!confirm('Salvar e reiniciar o ESP Hole?'))return;try{toast(await api('/api/settings',{method:'POST',body:form(e.target)}))}catch(x){toast('Erro: '+x.message)}};
+document.querySelectorAll('[data-p]').forEach(b=>b.onclick=async()=>{try{await api('/api/pause?min='+b.dataset.p,{method:'POST'});toast(b.dataset.p=='0'?'Bloqueio reativado':'Pausado');refresh()}catch(e){toast('Erro: '+e.message)}});
+$('#d_lists').ontoggle=e=>{if(e.target.open&&!listsLoaded)loadLists()};$('#d_rec').ontoggle=e=>{if(e.target.open)loadRecent()};
+$('#savelists').onclick=async()=>{try{await api('/api/lists',{method:'PUT',body:$('#lists').value});toast('Listas salvas');loadLists()}catch(e){toast('Erro: '+e.message)}};
+$('#upfw').onclick=()=>{if(confirm('Gravar novo firmware e reiniciar?'))upload($('#fw').files[0],'/api/ota','firmware')};
+$('#upbl').onclick=()=>upload($('#bl').files[0],'/api/bloom','lista');
+$('#reboot').onclick=async()=>{if(confirm('Reiniciar o ESP Hole?'))try{toast(await api('/api/reboot',{method:'POST'}))}catch(e){toast('Erro: '+e.message)}};
+document.addEventListener('keydown',e=>{if(e.key=='Escape')document.querySelectorAll('details[open]').forEach(d=>d.open=false)});
+refresh().then(()=>{if(S&&S.setup)scan()});setInterval(refresh,5000);addEventListener('resize',()=>S&&!S.setup&&chart(S.hours));
+</script>
+</body>
+</html>

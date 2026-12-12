@@ -1,0 +1,397 @@
+#include "web.h"
+#include <cstdarg>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include "esp_http_server.h"
+#include "esp_log.h"
+#include "esp_ota_ops.h"
+#include "esp_system.h"
+#include "esp_wifi.h"
+#include "esp_netif_ip_addr.h"
+#include "mbedtls/base64.h"
+#include "app.h"
+#include "config.h"
+#include "dns_server.h"
+#include "lists.h"
+#include "net.h"
+#include "storage.h"
+
+static const char* TAG = "web";
+extern const uint8_t index_gz_start[] asm("_binary_index_html_gz_start");
+extern const uint8_t index_gz_end[] asm("_binary_index_html_gz_end");
+static BloomView* s_bloom;
+#define s_setup net_setup_mode()
+
+// ---------- utilidades ----------
+struct Buf {
+    char* p; size_t len = 0, cap;
+    explicit Buf(size_t c) : p((char*)malloc(c)), cap(c) { if (p) p[0] = 0; }
+    ~Buf() { free(p); }
+    void add(const char* fmt, ...) __attribute__((format(printf, 2, 3))) {
+        if (!p || len >= cap) return;
+        va_list ap; va_start(ap, fmt);
+        int n = vsnprintf(p + len, cap - len, fmt, ap);
+        va_end(ap);
+        if (n > 0) len = len + (size_t)n < cap ? len + n : cap - 1;
+    }
+    void str(const char* s) {   // string JSON escapada (nomes podem vir de pacotes hostis)
+        add("\"");
+        for (; *s; s++) {
+            unsigned char c = (unsigned char)*s;
+            if (c == '"' || c == '\\') add("\\%c", c);
+            else if (c < 0x20 || c == '<' || c == '>' || c == '&' || c >= 0x7F) add("\\u%04x", c);
+            else add("%c", c);
+        }
+        add("\"");
+    }
+};
+
+static void ip_txt(uint32_t ip, char* out, size_t cap) {
+    esp_ip4_addr_t a; a.addr = ip;
+    snprintf(out, cap, IPSTR, IP2STR(&a));
+}
+
+static esp_err_t send_json(httpd_req_t* r, Buf& b) {
+    httpd_resp_set_type(r, "application/json");
+    httpd_resp_set_hdr(r, "Cache-Control", "no-store");
+    return httpd_resp_send(r, b.p ? b.p : "{}", b.p ? b.len : 2);
+}
+
+static esp_err_t send_text(httpd_req_t* r, const char* status, const char* msg) {
+    httpd_resp_set_status(r, status);
+    httpd_resp_set_type(r, "text/plain; charset=utf-8");
+    return httpd_resp_sendstr(r, msg);
+}
+
+static bool authorized(httpd_req_t* r) {
+    if (s_setup) return true;   // no portal, a proteção é a senha da rede de configuração
+    char hdr[160];
+    if (httpd_req_get_hdr_value_str(r, "Authorization", hdr, sizeof hdr) == ESP_OK && strncmp(hdr, "Basic ", 6) == 0) {
+        unsigned char dec[100];
+        size_t n = 0;
+        if (mbedtls_base64_decode(dec, sizeof dec - 1, &n, (const unsigned char*)hdr + 6, strlen(hdr + 6)) == 0) {
+            dec[n] = 0;
+            char want[64];
+            snprintf(want, sizeof want, "admin:%s", config_admin_password(g_cfg));
+            if (strlen(want) == n) {
+                unsigned char diff = 0;   // comparação em tempo constante
+                for (size_t i = 0; i < n; i++) diff |= dec[i] ^ (unsigned char)want[i];
+                if (!diff) return true;
+            }
+        }
+    }
+    httpd_resp_set_hdr(r, "WWW-Authenticate", "Basic realm=\"ESP Hole\"");
+    send_text(r, "401 Unauthorized", "Senha necessaria");
+    return false;
+}
+
+// Lê o corpo inteiro (até cap-1) e termina com 0. Retorna o tamanho ou -1.
+static int read_body(httpd_req_t* r, char* buf, size_t cap) {
+    if (r->content_len >= cap) return -1;
+    size_t got = 0;
+    while (got < r->content_len) {
+        int n = httpd_req_recv(r, buf + got, r->content_len - got);
+        if (n == HTTPD_SOCK_ERR_TIMEOUT) continue;
+        if (n <= 0) return -1;
+        got += n;
+    }
+    buf[got] = 0;
+    return (int)got;
+}
+
+static bool form_get(const char* body, const char* key, char* out, size_t cap) {
+    if (httpd_query_key_value(body, key, out, cap) != ESP_OK) { out[0] = 0; return false; }
+    // decodifica %XX e +
+    char* w = out;
+    for (const char* s = out; *s; s++) {
+        if (*s == '+') *w++ = ' ';
+        else if (*s == '%' && s[1] && s[2]) { char h[3] = {s[1], s[2], 0}; *w++ = (char)strtol(h, nullptr, 16); s += 2; }
+        else *w++ = *s;
+    }
+    *w = 0;
+    return true;
+}
+
+static void restart_later() {
+    xTaskCreate([](void*) { vTaskDelay(pdMS_TO_TICKS(800)); app_restart(); }, "rst", 2048, nullptr, 5, nullptr);
+}
+
+// ---------- leitura ----------
+static esp_err_t h_index(httpd_req_t* r) {
+    httpd_resp_set_type(r, "text/html; charset=utf-8");
+    httpd_resp_set_hdr(r, "Content-Encoding", "gzip");
+    httpd_resp_set_hdr(r, "Cache-Control", "no-cache");
+    return httpd_resp_send(r, (const char*)index_gz_start, index_gz_end - index_gz_start);
+}
+
+static esp_err_t h_stats(httpd_req_t* r) {
+    Buf b(6144);
+    DnsHealth h = dns_health();
+    char ip[20], gw[20], mask[20], u0[20], u1[20];
+    ip_txt(net_ip(), ip, sizeof ip);
+    b.add("{\"version\":\"%s\",\"uptime\":%u,\"heap\":%u,\"setup\":%s,\"ip\":\"%s\",\"rssi\":%d,", ESPHOLE_VERSION,
+          (unsigned)uptime_s(), (unsigned)esp_get_free_heap_size(), s_setup ? "true" : "false", ip, net_rssi());
+    b.add("\"upstream_ok\":%s,\"bloom_ok\":%s,\"bloom_count\":%u,\"paused\":%u,\"pending\":%d,\"drops\":%u,",
+          h.upstream_ok ? "true" : "false", h.bloom_ok ? "true" : "false",
+          h.bloom_ok && s_bloom ? (unsigned)s_bloom->header().count : 0u, (unsigned)dns_pause_remaining(), h.pending,
+          (unsigned)h.drops);
+    b.add("\"cache_entries\":%u,\"cache_kb\":%u,", (unsigned)h.cache_entries, (unsigned)h.cache_kb);
+    ip_txt(g_cfg.ip, ip, sizeof ip); ip_txt(g_cfg.gw, gw, sizeof gw); ip_txt(g_cfg.mask, mask, sizeof mask);
+    ip_txt(g_cfg.upstream[0], u0, sizeof u0); ip_txt(g_cfg.upstream[1], u1, sizeof u1);
+    b.add("\"settings\":{\"static\":%s,\"ip\":\"%s\",\"mask\":\"%s\",\"gw\":\"%s\",\"up0\":\"%s\",\"up1\":\"%s\",\"cache_kb\":%u,\"ssid\":",
+          g_cfg.static_ip ? "true" : "false", ip, mask, gw, u0, u1, (unsigned)g_cfg.cache_kb);
+    b.str(g_cfg.ssid);
+    b.add("},");
+
+    static TopItem top[10];
+    xSemaphoreTake(g_stats_mu, portMAX_DELAY);
+    b.add("\"total\":%u,\"blocked\":%u,\"cached\":%u,\"failed\":%u,\"day_q\":%u,\"day_b\":%u,\"avg_ms\":%.1f,\"qps\":%u,",
+          (unsigned)g_stats.total(), (unsigned)g_stats.blocked(), (unsigned)g_stats.cached(), (unsigned)g_stats.failed(),
+          (unsigned)g_stats.day_queries(), (unsigned)g_stats.day_blocked(), g_stats.avg_latency_ms(), (unsigned)g_stats.qps());
+    b.add("\"hours\":[");
+    const HourBucket* hb = g_stats.hours();
+    for (int i = 0; i < Stats::HOURS; i++) b.add("%s[%u,%u,%u]", i ? "," : "", (unsigned)hb[i].q, (unsigned)hb[i].b, (unsigned)hb[i].c);
+    b.add("],\"top_q\":[");
+    int n = g_stats.top_queried(top, 10);
+    for (int i = 0; i < n; i++) { b.add(i ? ",[" : "["); b.str(top[i].name); b.add(",%u]", (unsigned)top[i].count); }
+    b.add("],\"top_b\":[");
+    n = g_stats.top_blocked(top, 10);
+    for (int i = 0; i < n; i++) { b.add(i ? ",[" : "["); b.str(top[i].name); b.add(",%u]", (unsigned)top[i].count); }
+    xSemaphoreGive(g_stats_mu);
+    b.add("]}");
+    return send_json(r, b);
+}
+
+static esp_err_t h_recent(httpd_req_t* r) {
+    static QueryEvent ev[Stats::RING];
+    xSemaphoreTake(g_stats_mu, portMAX_DELAY);
+    int n = g_stats.recent(ev, Stats::RING);
+    xSemaphoreGive(g_stats_mu);
+    static const char* kinds[] = {"enviada", "cache", "bloqueada", "redirecionada", "falhou"};
+    Buf b(8192);
+    b.add("[");
+    for (int i = 0; i < n; i++) {
+        char ip[20];
+        ip_txt(ev[i].client_ip, ip, sizeof ip);
+        b.add(i ? ",[" : "[");
+        b.str(ev[i].name);
+        b.add(",\"%s\",\"%s\",%u,%u]", ip, kinds[(int)ev[i].outcome], (unsigned)ev[i].latency_ms, (unsigned)ev[i].unix_time);
+    }
+    b.add("]");
+    return send_json(r, b);
+}
+
+static esp_err_t h_lists_get(httpd_req_t* r) {
+    char* buf = (char*)malloc(LISTS_MAX + 1);
+    if (!buf) return send_text(r, "500 Internal Server Error", "sem memoria");
+    size_t len = 0;
+    storage_lists_load(buf, LISTS_MAX + 1, &len);
+    httpd_resp_set_type(r, "text/plain; charset=utf-8");
+    esp_err_t e = httpd_resp_send(r, buf, len);
+    free(buf);
+    return e;
+}
+
+// ---------- escrita (com senha) ----------
+static esp_err_t h_lists_put(httpd_req_t* r) {
+    if (!authorized(r)) return ESP_OK;
+    char* buf = (char*)malloc(LISTS_MAX + 1);
+    if (!buf) return send_text(r, "500 Internal Server Error", "sem memoria");
+    int n = read_body(r, buf, LISTS_MAX + 1);
+    esp_err_t e;
+    if (n < 0) e = send_text(r, "413 Payload Too Large", "lista grande demais (max 64 KB)");
+    else {
+        // normaliza (descarta linhas inválidas) antes de gravar
+        DomainSet* bl = new DomainSet(); DomainSet* wl = new DomainSet(); RewriteMap* rw = new RewriteMap();
+        parse_lists_blob(buf, n, *bl, *wl, *rw);
+        size_t out = serialize_lists(*bl, *wl, *rw, buf, LISTS_MAX + 1);
+        bool ok = storage_lists_save(buf, out);
+        delete bl; delete wl; delete rw;
+        if (ok) dns_reload_lists();
+        e = ok ? send_text(r, "200 OK", "ok") : send_text(r, "500 Internal Server Error", "falha ao gravar");
+    }
+    free(buf);
+    return e;
+}
+
+static esp_err_t h_pause(httpd_req_t* r) {
+    if (!authorized(r)) return ESP_OK;
+    char q[32], v[8] = "0";
+    if (httpd_req_get_url_query_str(r, q, sizeof q) == ESP_OK) httpd_query_key_value(q, "min", v, sizeof v);
+    int m = atoi(v);
+    if (m < 0 || m > 24 * 60) m = 0;
+    dns_pause((uint32_t)m * 60);
+    return send_text(r, "200 OK", "ok");
+}
+
+static bool parse_ip_field(const char* body, const char* key, uint32_t* out, bool required) {
+    char v[20];
+    if (!form_get(body, key, v, sizeof v) || !v[0]) return !required;
+    return parse_ipv4(v, out);
+}
+
+static esp_err_t h_settings(httpd_req_t* r) {
+    if (!authorized(r)) return ESP_OK;
+    char body[512];
+    if (read_body(r, body, sizeof body) < 0) return send_text(r, "400 Bad Request", "corpo invalido");
+    Config c = g_cfg;
+    char v[40];
+    form_get(body, "static", v, sizeof v);
+    c.static_ip = v[0] == '1';
+    if (c.static_ip && (!parse_ip_field(body, "ip", &c.ip, true) || !parse_ip_field(body, "mask", &c.mask, true) ||
+                        !parse_ip_field(body, "gw", &c.gw, true)))
+        return send_text(r, "400 Bad Request", "IP, mascara ou gateway invalido");
+    uint32_t up0 = 0, up1 = 0;
+    if (!parse_ip_field(body, "up0", &up0, true) || !parse_ip_field(body, "up1", &up1, false))
+        return send_text(r, "400 Bad Request", "DNS upstream invalido");
+    c.upstream[0] = up0; c.upstream[1] = up1;
+    if (form_get(body, "cache_kb", v, sizeof v) && v[0]) { int k = atoi(v); if (k >= 16 && k <= 128) c.cache_kb = k; }
+    if (form_get(body, "admin_pass", v, sizeof v) && v[0]) {
+        if (strlen(v) < 8 || strlen(v) > 32) return send_text(r, "400 Bad Request", "senha precisa ter de 8 a 32 caracteres");
+        strcpy(c.admin_pass, v);
+    }
+    if (!config_save(c)) return send_text(r, "500 Internal Server Error", "falha ao gravar");
+    send_text(r, "200 OK", "salvo; reiniciando");
+    restart_later();
+    return ESP_OK;
+}
+
+static esp_err_t h_reboot(httpd_req_t* r) {
+    if (!authorized(r)) return ESP_OK;
+    send_text(r, "200 OK", "reiniciando");
+    restart_later();
+    return ESP_OK;
+}
+
+static esp_err_t h_ota(httpd_req_t* r) {
+    if (!authorized(r)) return ESP_OK;
+    const esp_partition_t* part = esp_ota_get_next_update_partition(nullptr);
+    if (!part || r->content_len == 0 || r->content_len > part->size) return send_text(r, "400 Bad Request", "arquivo invalido");
+    esp_ota_handle_t ota;
+    if (esp_ota_begin(part, r->content_len, &ota) != ESP_OK) return send_text(r, "500 Internal Server Error", "ota_begin falhou");
+    char* buf = (char*)malloc(4096);
+    size_t left = r->content_len;
+    bool ok = buf != nullptr;
+    while (ok && left) {
+        int n = httpd_req_recv(r, buf, left < 4096 ? left : 4096);
+        if (n == HTTPD_SOCK_ERR_TIMEOUT) continue;
+        if (n <= 0 || esp_ota_write(ota, buf, n) != ESP_OK) { ok = false; break; }
+        left -= n;
+    }
+    free(buf);
+    if (!ok) { esp_ota_abort(ota); return send_text(r, "500 Internal Server Error", "falha no envio"); }
+    if (esp_ota_end(ota) != ESP_OK || esp_ota_set_boot_partition(part) != ESP_OK)
+        return send_text(r, "400 Bad Request", "firmware invalido");
+    ESP_LOGI(TAG, "OTA ok (%u bytes)", (unsigned)r->content_len);
+    send_text(r, "200 OK", "firmware gravado; reiniciando");
+    restart_later();
+    return ESP_OK;
+}
+
+static esp_err_t h_bloom(httpd_req_t* r) {
+    if (!authorized(r)) return ESP_OK;
+    dns_bloom_detach();                         // DNS para de ler o bloom antes de regravar
+    if (!storage_bloom_begin_write(r->content_len)) {
+        storage_bloom_map(*s_bloom); dns_bloom_attach(s_bloom);
+        return send_text(r, "400 Bad Request", "tamanho invalido para a particao (max 1984 KB)");
+    }
+    storage_bloom_unmap();
+    char* buf = (char*)malloc(4096);
+    size_t left = r->content_len;
+    bool ok = buf != nullptr;
+    while (ok && left) {
+        int n = httpd_req_recv(r, buf, left < 4096 ? left : 4096);
+        if (n == HTTPD_SOCK_ERR_TIMEOUT) continue;
+        if (n <= 0 || !storage_bloom_write((const uint8_t*)buf, n)) { ok = false; break; }
+        left -= n;
+    }
+    free(buf);
+    ok = ok && storage_bloom_end_write();
+    if (!ok) storage_bloom_abort();
+    bool valid = storage_bloom_map(*s_bloom);
+    dns_bloom_attach(s_bloom);
+    if (!ok || !valid) return send_text(r, "400 Bad Request", "lista invalida (CRC/cabecalho); bloqueio por lista desativado");
+    char msg[80];
+    snprintf(msg, sizeof msg, "lista gravada: %u dominios", (unsigned)s_bloom->header().count);
+    ESP_LOGI(TAG, "%s", msg);
+    return send_text(r, "200 OK", msg);
+}
+
+// ---------- portal de configuração ----------
+static esp_err_t h_scan(httpd_req_t* r) {
+    wifi_mode_t mode;
+    esp_wifi_get_mode(&mode);
+    if (mode == WIFI_MODE_AP) esp_wifi_set_mode(WIFI_MODE_APSTA);
+    wifi_scan_config_t sc = {};
+    Buf b(2048);
+    b.add("[");
+    if (esp_wifi_scan_start(&sc, true) == ESP_OK) {
+        uint16_t n = 20;
+        static wifi_ap_record_t recs[20];
+        esp_wifi_scan_get_ap_records(&n, recs);
+        for (int i = 0; i < n; i++) { b.add(i ? ",[" : "["); b.str((const char*)recs[i].ssid); b.add(",%d]", recs[i].rssi); }
+    }
+    b.add("]");
+    return send_json(r, b);
+}
+
+static esp_err_t h_setup(httpd_req_t* r) {
+    if (!s_setup) return send_text(r, "403 Forbidden", "fora do modo de configuracao");
+    char body[512];
+    if (read_body(r, body, sizeof body) < 0) return send_text(r, "400 Bad Request", "corpo invalido");
+    Config c = g_cfg;
+    if (!form_get(body, "ssid", c.ssid, sizeof c.ssid) || !c.ssid[0]) return send_text(r, "400 Bad Request", "informe a rede");
+    form_get(body, "pass", c.pass, sizeof c.pass);
+    char v[40];
+    form_get(body, "static", v, sizeof v);
+    c.static_ip = v[0] == '1';
+    if (c.static_ip && (!parse_ip_field(body, "ip", &c.ip, true) || !parse_ip_field(body, "mask", &c.mask, true) ||
+                        !parse_ip_field(body, "gw", &c.gw, true)))
+        return send_text(r, "400 Bad Request", "IP, mascara ou gateway invalido");
+    if (form_get(body, "admin_pass", v, sizeof v) && v[0]) {
+        if (strlen(v) < 8 || strlen(v) > 32) return send_text(r, "400 Bad Request", "senha precisa ter de 8 a 32 caracteres");
+        strcpy(c.admin_pass, v);
+    }
+    if (!config_save(c)) return send_text(r, "500 Internal Server Error", "falha ao gravar");
+    send_text(r, "200 OK", "salvo; reiniciando");
+    restart_later();
+    return ESP_OK;
+}
+
+static esp_err_t h_not_found(httpd_req_t* r, httpd_err_code_t) {
+    if (s_setup) {   // portal cativo: qualquer URL leva ao formulário
+        httpd_resp_set_status(r, "302 Found");
+        httpd_resp_set_hdr(r, "Location", "http://192.168.4.1/");
+        return httpd_resp_send(r, nullptr, 0);
+    }
+    return send_text(r, "404 Not Found", "nao encontrado");
+}
+
+void web_start(bool setup_mode, BloomView* bloom) {
+    (void)setup_mode;
+    s_bloom = bloom;
+    httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
+    cfg.max_uri_handlers = 16;
+    cfg.stack_size = 6144;
+    cfg.core_id = 0;
+    cfg.lru_purge_enable = true;
+    cfg.max_open_sockets = 5;
+    cfg.recv_wait_timeout = 10;
+    httpd_handle_t srv;
+    if (httpd_start(&srv, &cfg) != ESP_OK) { ESP_LOGE(TAG, "httpd falhou"); return; }
+    struct R { const char* uri; httpd_method_t m; esp_err_t (*h)(httpd_req_t*); };
+    static const R routes[] = {
+        {"/", HTTP_GET, h_index},          {"/api/stats", HTTP_GET, h_stats},   {"/api/recent", HTTP_GET, h_recent},
+        {"/api/lists", HTTP_GET, h_lists_get}, {"/api/lists", HTTP_PUT, h_lists_put}, {"/api/pause", HTTP_POST, h_pause},
+        {"/api/settings", HTTP_POST, h_settings}, {"/api/reboot", HTTP_POST, h_reboot}, {"/api/ota", HTTP_POST, h_ota},
+        {"/api/bloom", HTTP_POST, h_bloom}, {"/api/scan", HTTP_GET, h_scan}, {"/api/setup", HTTP_POST, h_setup},
+    };
+    for (auto& rt : routes) {
+        httpd_uri_t u = {};
+        u.uri = rt.uri; u.method = rt.m; u.handler = rt.h;
+        httpd_register_uri_handler(srv, &u);
+    }
+    httpd_register_err_handler(srv, HTTPD_404_NOT_FOUND, h_not_found);
+    ESP_LOGI(TAG, "painel web ativo%s", setup_mode ? " (modo de configuracao)" : "");
+}

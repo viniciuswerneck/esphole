@@ -14,6 +14,7 @@
 #include "net.h"
 #include "oled.h"
 #include "buttons.h"
+#include "web.h"
 #include "storage.h"
 
 static const char* TAG = "main";
@@ -55,6 +56,7 @@ static void stats_task(void*) {
             while (xQueueReceive(g_stats_q, &e, 0) == pdTRUE) g_stats.record(e);
         }
         xSemaphoreGive(g_stats_mu);
+        dns_set_setup_mode(net_setup_mode());
         if (uptime_s() - last_save >= 15 * 60) { app_save_stats(); last_save = uptime_s(); }
     }
 }
@@ -96,6 +98,7 @@ extern "C" void app_main(void) {
     xTaskCreatePinnedToCore(stats_task, "stats", 4096, nullptr, 5, nullptr, 0);
     dns_set_setup_mode(net_setup_mode());
     dns_start(g_cfg, &g_bloom, g_stats_q);
+    web_start(net_setup_mode(), &g_bloom);
     oled_start();
     buttons_start();
     ESP_LOGI(TAG, "pronto | heap livre %u", (unsigned)esp_get_free_heap_size());
