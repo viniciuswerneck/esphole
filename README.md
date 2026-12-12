@@ -6,6 +6,14 @@ Escrito do zero em ESP-IDF, cabe num ESP32-WROOM-32 comum (4 MB de flash, sem PS
 
 > *English summary:* DNS-based ad/tracker blocker for a plain ESP32-WROOM-32 (4 MB, no PSRAM), written from scratch on ESP-IDF. ~520k blocked domains in a 2 MB memory-mapped Bloom filter, concurrent async forwarding, RAM cache, web dashboard and captive setup portal, OTA updates, optional SSD1306 OLED and BOOT-button shortcuts. UI and docs are in Brazilian Portuguese.
 
+<p align="center">
+  <img src="docs/img/placa.jpg" alt="ESP32 DevKit ligado a um OLED mostrando ESP Hole, o IP e o status Ativo" width="720">
+</p>
+
+<p align="center">
+  <img src="docs/img/painel.png" alt="Painel web: consultas e bloqueios das últimas 24 horas, gráfico por hora e mais bloqueados" width="720">
+</p>
+
 ---
 
 ## Sumário
