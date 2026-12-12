@@ -15,6 +15,7 @@
 #include "storage.h"
 #include "net.h"
 #include "esp_heap_caps.h"
+#include "metrics.h"
 
 static const char* TAG = "dns";
 
@@ -27,6 +28,7 @@ static UpstreamSet s_up;
 static DomainSet s_block, s_white;
 static RewriteMap s_rw;
 static int s_client_fd = -1, s_up_fd = -1;
+static TaskHandle_t s_task = nullptr;
 static volatile uint32_t s_pause_until_ms = 0;
 static volatile bool s_reload = true, s_setup = false;
 static volatile uint32_t s_drops = 0;
@@ -47,6 +49,7 @@ void dns_reload_lists() { s_reload = true; }
 void dns_set_setup_mode(bool on) { s_setup = on; }
 void dns_set_upstreams(const uint32_t* ips, int n) { s_new_up[0] = ips[0]; s_new_up[1] = n > 1 ? ips[1] : 0; __sync_synchronize(); s_new_up_n = n; }
 void dns_bloom_detach() { xSemaphoreTake(s_bloom_mu, portMAX_DELAY); s_bloom = nullptr; xSemaphoreGive(s_bloom_mu); }
+TaskHandle_t dns_task_handle() { return s_task; }
 void dns_bloom_attach(const BloomView* b) { xSemaphoreTake(s_bloom_mu, portMAX_DELAY); s_bloom = b; xSemaphoreGive(s_bloom_mu); }
 
 DnsHealth dns_health() {
@@ -71,7 +74,18 @@ static void emit(const char* name, uint32_t client_ip, Outcome o, uint32_t start
     uint32_t lat = now_ms() - started_ms;
     e.latency_ms = lat > 65535 ? 65535 : (uint16_t)lat;
     e.unix_time = now_unix_or_uptime();
-    if (xQueueSend(s_stats_q, &e, 0) != pdTRUE) s_drops++;
+    switch (o) {
+        case Outcome::Blocked: g_metrics.inc_blocked(); break;
+        case Outcome::Cached: g_metrics.inc_cached(); break;
+        case Outcome::Forwarded: g_metrics.inc_forwarded(); break;
+        case Outcome::Rewritten: g_metrics.inc_rewritten(); break;
+        case Outcome::Failed: g_metrics.inc_failed(); break;
+    }
+    g_metrics.latency(lat);
+    if (xQueueSend(s_stats_q, &e, 0) != pdTRUE) {
+        s_drops++;
+        g_metrics.inc_drop_statsq();
+    }
 }
 
 static void send_to(int fd, const uint8_t* buf, size_t n, uint32_t ip, uint16_t port) {
@@ -106,10 +120,12 @@ static void reload_lists() {
 
 static void handle_client(const uint8_t* q_buf, size_t n, const sockaddr_in& from) {
     uint32_t t0 = now_ms();
+    g_metrics.inc_queries();
     Question q;
     ParseResult pr = parse_query(q_buf, n, q);
-    if (pr == ParseResult::Drop) { s_drops++; return; }
+    if (pr == ParseResult::Drop) { s_drops++; g_metrics.inc_drop_parse(); return; }
     if (pr == ParseResult::FormErr) {
+        g_metrics.inc_drop_parse();
         send_to(s_client_fd, s_tx, build_header_only(q_buf, RC_FORMERR, s_tx, sizeof s_tx), from.sin_addr.s_addr, from.sin_port);
         return;
     }
@@ -147,6 +163,7 @@ static void handle_client(const uint8_t* q_buf, size_t n, const sockaddr_in& fro
     Pending* p = (s_up.count() && n <= PENDING_QUERY_MAX) ? s_pending.alloc(t0, rng16) : nullptr;
     if (!p) {   // sem upstream ou tabela cheia: SERVFAIL na hora, nunca silêncio
         s_drops++;
+        g_metrics.inc_drop_pending();
         send_to(s_client_fd, s_tx, build_rcode(q_buf, q, RC_SERVFAIL, s_tx, sizeof s_tx), from.sin_addr.s_addr, from.sin_port);
         emit(q.name, from.sin_addr.s_addr, Outcome::Failed, t0);
         return;
@@ -188,6 +205,7 @@ static void handle_upstream(uint8_t* r, size_t n, const sockaddr_in& from) {
 
 static void on_timeout(Pending* p) {
     uint32_t now = now_ms();
+    g_metrics.inc_upstream_timeout();
     s_up.on_timeout(p->upstream, now);
     if (p->tries < MAX_TRIES) {
         p->tries++;
@@ -237,16 +255,19 @@ static void dns_task(void*) {
             if (FD_ISSET(s_up_fd, &rd)) {
                 int n = recvfrom(s_up_fd, s_rx, sizeof s_rx, 0, (sockaddr*)&from, &fl);
                 if (n > 0) handle_upstream(s_rx, n, from);
+                else if (n < 0) g_metrics.inc_drop_socket();
             }
             fl = sizeof from;
             if (FD_ISSET(s_client_fd, &rd)) {
                 int n = recvfrom(s_client_fd, s_rx, sizeof s_rx, 0, (sockaddr*)&from, &fl);
                 if (n > 0) handle_client(s_rx, n, from);
+                else if (n < 0) g_metrics.inc_drop_socket();
             }
         }
         uint32_t now = now_ms();
         s_pending.expire(now, UPSTREAM_TIMEOUT_MS, on_timeout);
         s_up.tick(now);
+        g_metrics.observe_pending(s_pending.used());
     }
 }
 
@@ -256,5 +277,5 @@ void dns_start(const Config& c, const BloomView* bloom, QueueHandle_t stats_q) {
     s_bloom = bloom;
     s_cache = new DnsCache((size_t)c.cache_kb * 1024);
     s_up.set(c.upstream, 2);
-    xTaskCreatePinnedToCore(dns_task, "dns", 6144, nullptr, 10, nullptr, 1);
+    xTaskCreatePinnedToCore(dns_task, "dns", 6144, nullptr, 10, &s_task, 1);
 }

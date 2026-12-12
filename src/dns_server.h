@@ -2,6 +2,7 @@
 #include <cstdint>
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
+#include "freertos/task.h"
 #include "bloom.h"
 #include "config.h"
 
@@ -16,3 +17,4 @@ void dns_set_upstreams(const uint32_t* ips, int n);
 void dns_bloom_detach();                       // antes de regravar/remapear o bloom
 void dns_bloom_attach(const BloomView* b);
 DnsHealth dns_health();
+TaskHandle_t dns_task_handle();
