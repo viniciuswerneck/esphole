@@ -13,10 +13,13 @@
 #include "font6x8.h"
 #include "net.h"
 #include "rest_screen.h"
+#include "link_health.h"
 
 static const char* TAG = "oled";
 static TaskHandle_t s_task = nullptr;
+static i2c_master_bus_handle_t s_bus = nullptr;
 static i2c_master_dev_handle_t s_dev;
+static LinkHealth s_link;               // saúde do I²C: recupera o display travado com backoff
 static uint8_t s_fb[1 + 1024];          // 0x40 + 128x64/8
 static uint8_t* const fb = s_fb + 1;
 
@@ -37,28 +40,43 @@ static esp_err_t cmd(const uint8_t* c, size_t n) {
     memcpy(buf + 1, c, n);
     return i2c_master_transmit(s_dev, buf, n + 1, 50);
 }
-static void cmd1(uint8_t c) { cmd(&c, 1); }
+static esp_err_t cmd1(uint8_t c) { return cmd(&c, 1); }
 
-static void flush() {
+static esp_err_t flush() {
     static const uint8_t win[] = {0x21, 0, 127, 0x22, 0, 7};
-    cmd(win, sizeof win);
+    esp_err_t e = cmd(win, sizeof win);
+    if (e != ESP_OK) return e;
     s_fb[0] = 0x40;
-    i2c_master_transmit(s_dev, s_fb, sizeof s_fb, 100);
+    return i2c_master_transmit(s_dev, s_fb, sizeof s_fb, 100);
 }
 
-static void power(bool on) {
-    if (on == s_on) return;
-    cmd1(on ? 0xAF : 0xAE);
-    s_on = on;
+static esp_err_t power(bool on) {
+    if (on == s_on) return ESP_OK;
+    esp_err_t e = cmd1(on ? 0xAF : 0xAE);
+    if (e == ESP_OK) s_on = on;
+    return e;
 }
 
-static void set_rest(bool on) {
-    power(true);
-    if (on == s_rest) return;
+static esp_err_t set_rest(bool on) {
+    esp_err_t e = power(true);
+    if (e != ESP_OK || on == s_rest) return e;
     const uint8_t c[] = {0x81, on ? CONTRAST_REST : CONTRAST_FULL};
     // Só marca o estado se o display recebeu: uma falha de I²C é tentada de novo no próximo ciclo,
     // em vez de deixar o modo normal com brilho mínimo até o próximo descanso.
-    if (cmd(c, sizeof c) == ESP_OK) s_rest = on;
+    e = cmd(c, sizeof c);
+    if (e == ESP_OK) s_rest = on;
+    return e;
+}
+
+// Sequência de inicialização do SSD1306. Volta com brilho cheio e display ligado.
+static esp_err_t display_init() {
+    static const uint8_t init[] = {0xAE, 0xD5, 0x80, 0xA8, 0x3F, 0xD3, 0x00, 0x40, 0x8D, 0x14, 0x20, 0x00,
+                                   0xA1, 0xC8, 0xDA, 0x12, 0x81, 0xCF, 0xD9, 0xF1, 0xDB, 0x40, 0xA4, 0xA6};
+    esp_err_t e = cmd(init, sizeof init);
+    if (e != ESP_OK) return e;
+    s_on = false;
+    s_rest = false;   // o init repõe o contraste cheio
+    return power(true);
 }
 
 // ---------- desenho ----------
@@ -189,7 +207,7 @@ static void screen_setup() {
     text(0, 52, "Abra 192.168.4.1");
 }
 
-static void render() {
+static esp_err_t render() {
     clear();
     uint32_t now = ms();
     if (s_countdown >= 0) {
@@ -212,12 +230,12 @@ static void render() {
             default: screen_last_blocked(); break;
         }
     }
-    flush();
+    return flush();
 }
 
 // Descanso: uma linha (status + bloqueios 24 h) e um ponto que pisca a cada 1 s —
 // se o ponto parar, o firmware travou. O bloco troca de lugar a cada minuto.
-static void rest_render(uint32_t now) {
+static esp_err_t rest_render(uint32_t now) {
     char st[24], line[REST_LINE_MAX + 1];
     const char* status = status_text(st, sizeof st);
     xSemaphoreTake(g_stats_mu, portMAX_DELAY);
@@ -232,7 +250,7 @@ static void rest_render(uint32_t now) {
         for (int x = 0; x < REST_DOT_W; x++)
             for (int y = 0; y < REST_DOT_W; y++) pixel(dx + x, p.y + 2 + y);
     }
-    flush();
+    return flush();
 }
 
 static bool bad_state() {
@@ -249,8 +267,26 @@ static void oled_task(void*) {
         was_bad = bad;
         bool awake = (now - s_last_activity < SLEEP_MS) || (int32_t)(s_wake_until - now) > 0 || s_countdown >= 0 ||
                      net_setup_mode();
-        if (awake) { set_rest(false); render(); }
-        else { set_rest(true); rest_render(now); }   // nunca apaga: tela preta parece ESP morto
+        if (!s_link.should_try(now)) {   // display travado: espera o próximo intervalo de recuperação
+            vTaskDelay(pdMS_TO_TICKS(250));
+            continue;
+        }
+        bool recovering = s_link.degraded();
+        esp_err_t e = ESP_OK;
+        if (recovering) {   // destrava o barramento (9 clocks + STOP) e reinicializa o SSD1306
+            i2c_master_bus_reset(s_bus);
+            e = display_init();
+        }
+        if (e == ESP_OK) {
+            if (awake) { e = set_rest(false); if (e == ESP_OK) e = render(); }
+            else { e = set_rest(true); if (e == ESP_OK) e = rest_render(now); }   // nunca apaga: tela preta parece ESP morto
+        }
+        if (e == ESP_OK) {
+            if (recovering) ESP_LOGI(TAG, "display recuperado apos %u tentativa(s)", (unsigned)s_link.recoveries());
+            s_link.ok();
+        } else if (s_link.fail(now)) {
+            ESP_LOGW(TAG, "display sem resposta no I2C (%s); tentando recuperar", esp_err_to_name(e));
+        }
         vTaskDelay(pdMS_TO_TICKS(awake ? 250 : 1000));
     }
 }
@@ -263,30 +299,40 @@ bool oled_start() {
     bc.clk_source = I2C_CLK_SRC_DEFAULT;
     bc.glitch_ignore_cnt = 7;
     bc.flags.enable_internal_pullup = true;
-    i2c_master_bus_handle_t bus;
-    if (i2c_new_master_bus(&bc, &bus) != ESP_OK) return false;
-    if (i2c_master_probe(bus, 0x3C, 50) != ESP_OK) {
+    if (i2c_new_master_bus(&bc, &s_bus) != ESP_OK) return false;
+    // Só o OLED usa I²C. O driver loga cada erro (milhares por minuto com o barramento ruim),
+    // enchendo a serial e a stack desta tarefa; quem relata problemas é o LinkHealth abaixo.
+    esp_log_level_set("i2c.master", ESP_LOG_NONE);
+    // O barramento pode vir travado de um reset no meio de uma escrita: destrava e tenta 3 vezes.
+    bool found = false;
+    for (int i = 0; i < 3 && !found; i++) {
+        if (i) { i2c_master_bus_reset(s_bus); vTaskDelay(pdMS_TO_TICKS(20)); }
+        found = i2c_master_probe(s_bus, 0x3C, 50) == ESP_OK;
+    }
+    if (!found) {
         ESP_LOGW(TAG, "oled: ausente");
-        i2c_del_master_bus(bus);
+        i2c_del_master_bus(s_bus);
+        s_bus = nullptr;
         return false;
     }
     i2c_device_config_t dc = {};
     dc.dev_addr_length = I2C_ADDR_BIT_LEN_7;
     dc.device_address = 0x3C;
     dc.scl_speed_hz = 100000;   // 100 kHz: tolera fios longos de protoboard
-    if (i2c_master_bus_add_device(bus, &dc, &s_dev) != ESP_OK) return false;
-    static const uint8_t init[] = {0xAE, 0xD5, 0x80, 0xA8, 0x3F, 0xD3, 0x00, 0x40, 0x8D, 0x14, 0x20, 0x00,
-                                   0xA1, 0xC8, 0xDA, 0x12, 0x81, 0xCF, 0xD9, 0xF1, 0xDB, 0x40, 0xA4, 0xA6};
-    cmd(init, sizeof init);
+    if (i2c_master_bus_add_device(s_bus, &dc, &s_dev) != ESP_OK) return false;
     clear();
     center(20, "ESP Hole", 2);
     center(44, "iniciando...");
-    flush();
-    cmd1(0xAF);
-    s_on = true;
+    esp_err_t e = display_init();
+    if (e == ESP_OK) e = flush();
+    // Mesmo com falha a tarefa sobe: ela mesma recupera o display em seguida.
+    if (e != ESP_OK)
+        for (uint32_t i = 0; i < LinkHealth::FAILS_TO_RECOVER; i++) s_link.fail(ms());   // já começa recuperando
     s_last_activity = s_screen_changed = ms();
-    xTaskCreatePinnedToCore(oled_task, "oled", 3072, nullptr, 3, &s_task, 0);
-    ESP_LOGI(TAG, "oled: ok");
+    // 4096: folga para o caminho de erro do driver de I²C (em 3072 sobravam < 900 bytes).
+    xTaskCreatePinnedToCore(oled_task, "oled", 4096, nullptr, 3, &s_task, 0);
+    if (e == ESP_OK) ESP_LOGI(TAG, "oled: ok");
+    else ESP_LOGW(TAG, "oled: encontrado, mas sem resposta (%s); recuperando em segundo plano", esp_err_to_name(e));
     return true;
 }
 
