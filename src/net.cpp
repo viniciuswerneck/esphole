@@ -85,6 +85,7 @@ static void on_event(void*, esp_event_base_t base, int32_t id, void* data) {
         auto* ev = (ip_event_got_ip_t*)data;
         s_ip = ev->ip_info.ip.addr;
         s_backoff_ms = 1000;
+        esp_wifi_set_ps(WIFI_PS_NONE);   // rádio sempre acordado: DNS precisa de latência baixa
         ESP_LOGI(TAG, "conectado: " IPSTR, IP2STR(&ev->ip_info.ip));
         s_ever_online = true;
         s_state = NetState::Online;

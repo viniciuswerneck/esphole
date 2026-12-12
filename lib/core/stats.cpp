@@ -86,6 +86,20 @@ void Stats::record(const QueryEvent& e) {
     cur_sec_count_++;
 }
 
+void Stats::reset() {
+    total_ = blocked_ = cached_ = failed_ = 0;
+    lat_sum_ = 0;
+    lat_n_ = 0;
+    memset(hours_, 0, sizeof hours_);
+    cur_hour_ = 0;
+    memset(&top_q_, 0, sizeof top_q_);
+    memset(&top_b_, 0, sizeof top_b_);
+    memset(ring_, 0, sizeof ring_);
+    ring_head_ = ring_n_ = 0;
+    cur_sec_ = cur_sec_count_ = prev_sec_count_ = 0;
+    last_blocked_[0] = 0;
+}
+
 uint32_t Stats::day_queries() const { uint32_t s = 0; for (auto& h : hours_) s += h.q; return s; }
 uint32_t Stats::day_blocked() const { uint32_t s = 0; for (auto& h : hours_) s += h.b; return s; }
 int Stats::top_queried(TopItem* out, int max) const { return top_q_.sorted(out, max); }
@@ -101,7 +115,7 @@ size_t Stats::saved_size() { return sizeof(SavedV1); }
 
 size_t Stats::save(uint8_t* out, size_t cap) const {
     if (!out || cap < sizeof(SavedV1)) return 0;
-    SavedV1 s;
+    static SavedV1 s;   // ~2,5 KB: fora da pilha (as tarefas do ESP32 têm 4 KB)
     memset(&s, 0, sizeof s);
     memcpy(s.magic, "EHST", 4);
     s.version = SAVE_VERSION;
@@ -116,10 +130,10 @@ size_t Stats::save(uint8_t* out, size_t cap) const {
 
 bool Stats::load(const uint8_t* in, size_t n) {
     if (!in || n != sizeof(SavedV1)) return false;
-    SavedV1 s;
+    static SavedV1 s;
     memcpy(&s, in, sizeof s);
     if (memcmp(s.magic, "EHST", 4) != 0 || s.version != SAVE_VERSION) return false;
-    *this = Stats();
+    reset();   // nunca "*this = Stats()": isso cria ~10 KB na pilha
     total_ = s.total; blocked_ = s.blocked; cached_ = s.cached; failed_ = s.failed;
     lat_sum_ = s.lat_sum; lat_n_ = s.lat_n; cur_hour_ = s.cur_hour;
     memcpy(hours_, s.hours, sizeof hours_);

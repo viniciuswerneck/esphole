@@ -238,7 +238,7 @@ bool oled_start() {
     i2c_device_config_t dc = {};
     dc.dev_addr_length = I2C_ADDR_BIT_LEN_7;
     dc.device_address = 0x3C;
-    dc.scl_speed_hz = 400000;
+    dc.scl_speed_hz = 100000;   // 100 kHz: tolera fios longos de protoboard
     if (i2c_master_bus_add_device(bus, &dc, &s_dev) != ESP_OK) return false;
     static const uint8_t init[] = {0xAE, 0xD5, 0x80, 0xA8, 0x3F, 0xD3, 0x00, 0x40, 0x8D, 0x14, 0x20, 0x00,
                                    0xA1, 0xC8, 0xDA, 0x12, 0x81, 0xCF, 0xD9, 0xF1, 0xDB, 0x40, 0xA4, 0xA6};

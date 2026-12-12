@@ -82,6 +82,14 @@ void test_save_load_roundtrip() {
     TEST_ASSERT_EQUAL_STRING("ads.com", top[0].name); TEST_ASSERT_EQUAL(30, top[0].count);
     TEST_ASSERT_FLOAT_WITHIN(0.01, s.avg_latency_ms(), t.avg_latency_ms());
 }
+void test_load_replaces_existing_state() {
+    Stats a; a.record(ev("x.com", Outcome::Blocked)); std::vector<uint8_t> buf(Stats::saved_size());
+    size_t n = a.save(buf.data(), buf.size());
+    Stats b; for (int i = 0; i < 5; i++) b.record(ev("y.com", Outcome::Cached));
+    TEST_ASSERT_TRUE(b.load(buf.data(), n));
+    TEST_ASSERT_EQUAL(1, b.total()); TEST_ASSERT_EQUAL(0, b.cached());
+    QueryEvent out[5]; TEST_ASSERT_EQUAL(0, b.recent(out, 5));
+}
 void test_load_rejects_bad_version() {
     Stats s; std::vector<uint8_t> buf(Stats::saved_size());
     size_t n = s.save(buf.data(), buf.size());
@@ -95,6 +103,6 @@ int main() {
     UNITY_BEGIN();
     RUN_TEST(test_counts_and_percent); RUN_TEST(test_hour_rollover); RUN_TEST(test_space_saving_top);
     RUN_TEST(test_long_name_truncated); RUN_TEST(test_ring_50); RUN_TEST(test_qps);
-    RUN_TEST(test_save_load_roundtrip); RUN_TEST(test_load_rejects_bad_version);
+    RUN_TEST(test_save_load_roundtrip); RUN_TEST(test_load_replaces_existing_state); RUN_TEST(test_load_rejects_bad_version);
     return UNITY_END();
 }

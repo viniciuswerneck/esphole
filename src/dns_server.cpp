@@ -208,6 +208,8 @@ static int open_udp(uint16_t port) {
     a.sin_addr.s_addr = htonl(INADDR_ANY);
     a.sin_port = htons(port);
     if (bind(fd, (sockaddr*)&a, sizeof a) < 0) { close(fd); return -1; }
+    int rcv = 16 * 1024;
+    setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &rcv, sizeof rcv);
     return fd;
 }
 

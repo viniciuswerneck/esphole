@@ -36,6 +36,7 @@ public:
     size_t save(uint8_t* out, size_t cap) const;
     bool load(const uint8_t* in, size_t n);
     static size_t saved_size();
+    void reset();
 private:
     struct SpaceSaving {
         TopItem items[TOP] = {};
