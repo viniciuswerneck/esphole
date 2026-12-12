@@ -80,6 +80,7 @@ static void emit(const char* name, uint32_t client_ip, Outcome o, uint32_t start
         case Outcome::Forwarded: g_metrics.inc_forwarded(); break;
         case Outcome::Rewritten: g_metrics.inc_rewritten(); break;
         case Outcome::Failed: g_metrics.inc_failed(); break;
+        default: g_metrics.inc_failed(); break;   // Outcome novo não fica sem contagem
     }
     g_metrics.latency(lat);
     if (xQueueSend(s_stats_q, &e, 0) != pdTRUE) {
@@ -131,6 +132,7 @@ static void handle_client(const uint8_t* q_buf, size_t n, const sockaddr_in& fro
     }
     if (s_setup && net_is_ap_client(from.sin_addr.s_addr)) {   // portal cativo só para quem está no AP
         static const uint32_t ap_ip = PP_HTONL(LWIP_MAKEU32(192, 168, 4, 1));
+        g_metrics.inc_setup();   // resposta do portal não passa por emit(); mantém queries reconciliadas
         send_to(s_client_fd, s_tx, build_rewrite(q_buf, q, ap_ip, s_tx, sizeof s_tx), from.sin_addr.s_addr, from.sin_port);
         return;
     }
@@ -255,13 +257,13 @@ static void dns_task(void*) {
             if (FD_ISSET(s_up_fd, &rd)) {
                 int n = recvfrom(s_up_fd, s_rx, sizeof s_rx, 0, (sockaddr*)&from, &fl);
                 if (n > 0) handle_upstream(s_rx, n, from);
-                else if (n < 0) g_metrics.inc_drop_socket();
+                else if (n < 0) g_metrics.inc_drop_socket_upstream();
             }
             fl = sizeof from;
             if (FD_ISSET(s_client_fd, &rd)) {
                 int n = recvfrom(s_client_fd, s_rx, sizeof s_rx, 0, (sockaddr*)&from, &fl);
                 if (n > 0) handle_client(s_rx, n, from);
-                else if (n < 0) g_metrics.inc_drop_socket();
+                else if (n < 0) g_metrics.inc_drop_socket_client();
             }
         }
         uint32_t now = now_ms();

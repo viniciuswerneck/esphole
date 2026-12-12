@@ -15,4 +15,5 @@ uint32_t now_unix_or_uptime();
 void app_save_stats();             // grava estatísticas na NVS (usa o mutex)
 void app_restart();                // salva estatísticas e reinicia
 TaskHandle_t stats_task_handle();
+// No ESP-IDF (Xtensa) o retorno é em BYTES livres, não em words; 0 = handle ausente.
 static inline unsigned task_stack_wm(TaskHandle_t h) { return h ? (unsigned)uxTaskGetStackHighWaterMark(h) : 0; }

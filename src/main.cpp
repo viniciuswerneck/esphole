@@ -50,15 +50,17 @@ TaskHandle_t stats_task_handle() { return s_stats_task; }
 
 static void log_metrics() {
     MetricsSnapshot m = g_metrics.snapshot();
-    ESP_LOGI(TAG,
-             "metricas: q=%u blk=%u cache=%u fwd=%u fail=%u rewr=%u | drop parse=%u pend=%u statsq=%u sock=%u | "
-             "timeouts=%u peak=%u | lat p50=%u p95=%u p99=%u ms | heap=%u min=%u | stack dns=%u stats=%u oled=%u",
+    // Duas linhas para não estourar a stack de 4096 da tarefa de stats com uma única formatação longa.
+    ESP_LOGI(TAG, "metricas: q=%u blk=%u cache=%u fwd=%u fail=%u rewr=%u setup=%u | drop parse=%u pend=%u statsq=%u",
              (unsigned)m.queries, (unsigned)m.blocked, (unsigned)m.cached, (unsigned)m.forwarded, (unsigned)m.failed,
-             (unsigned)m.rewritten, (unsigned)m.drop_parse, (unsigned)m.drop_pending, (unsigned)m.drop_statsq,
-             (unsigned)m.drop_socket, (unsigned)m.upstream_timeouts, (unsigned)m.pending_peak, (unsigned)m.p50_ms,
-             (unsigned)m.p95_ms, (unsigned)m.p99_ms, (unsigned)esp_get_free_heap_size(),
-             (unsigned)esp_get_minimum_free_heap_size(), task_stack_wm(dns_task_handle()), task_stack_wm(s_stats_task),
-             task_stack_wm(oled_task_handle()));
+             (unsigned)m.rewritten, (unsigned)m.setup, (unsigned)m.drop_parse, (unsigned)m.drop_pending,
+             (unsigned)m.drop_statsq);
+    ESP_LOGI(TAG, "metricas: sock_cli=%u sock_up=%u timeouts=%u peak=%u | lat p50=%u p95=%u p99=%u ms | heap=%u min=%u | "
+                  "stack_free_bytes dns=%u stats=%u oled=%u",
+             (unsigned)m.drop_socket_client, (unsigned)m.drop_socket_upstream, (unsigned)m.upstream_timeouts,
+             (unsigned)m.pending_peak, (unsigned)m.p50_ms, (unsigned)m.p95_ms, (unsigned)m.p99_ms,
+             (unsigned)esp_get_free_heap_size(), (unsigned)esp_get_minimum_free_heap_size(),
+             task_stack_wm(dns_task_handle()), task_stack_wm(s_stats_task), task_stack_wm(oled_task_handle()));
 }
 
 // Núcleo 0: consome eventos do DNS, vira a hora e grava a cada 15 min.
@@ -123,8 +125,8 @@ extern "C" void app_main(void) {
     xTaskCreatePinnedToCore(stats_task, "stats", 4096, nullptr, 5, &s_stats_task, 0);
     dns_set_setup_mode(net_setup_mode());
     dns_start(g_cfg, &g_bloom, g_stats_q);
+    oled_start();          // antes do web: o handle da task já existe quando /api/stats perguntar
     web_start(net_setup_mode(), &g_bloom);
-    oled_start();
     buttons_start();
     if (sdcard_start()) {
         SdStatus sd = sdcard_status();

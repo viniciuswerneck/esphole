@@ -17,6 +17,9 @@ void test_initial_snapshot_is_zero() {
     TEST_ASSERT_EQUAL_UINT32(0, s.drop_pending);
     TEST_ASSERT_EQUAL_UINT32(0, s.drop_statsq);
     TEST_ASSERT_EQUAL_UINT32(0, s.drop_socket);
+    TEST_ASSERT_EQUAL_UINT32(0, s.drop_socket_client);
+    TEST_ASSERT_EQUAL_UINT32(0, s.drop_socket_upstream);
+    TEST_ASSERT_EQUAL_UINT32(0, s.setup);
     TEST_ASSERT_EQUAL_UINT32(0, s.upstream_timeouts);
     TEST_ASSERT_EQUAL_UINT32(0, s.pending_peak);
     TEST_ASSERT_EQUAL_UINT32(0, s.p50_ms);
@@ -36,7 +39,9 @@ void test_counters_increment() {
     m.inc_drop_parse();
     m.inc_drop_pending();
     m.inc_drop_statsq();
-    m.inc_drop_socket();
+    m.inc_drop_socket_client();
+    m.inc_drop_socket_upstream();
+    m.inc_setup();
     m.inc_upstream_timeout();
     MetricsSnapshot s = m.snapshot();
     TEST_ASSERT_EQUAL_UINT32(2, s.queries);
@@ -48,7 +53,10 @@ void test_counters_increment() {
     TEST_ASSERT_EQUAL_UINT32(1, s.drop_parse);
     TEST_ASSERT_EQUAL_UINT32(1, s.drop_pending);
     TEST_ASSERT_EQUAL_UINT32(1, s.drop_statsq);
-    TEST_ASSERT_EQUAL_UINT32(1, s.drop_socket);
+    TEST_ASSERT_EQUAL_UINT32(2, s.drop_socket);
+    TEST_ASSERT_EQUAL_UINT32(1, s.drop_socket_client);
+    TEST_ASSERT_EQUAL_UINT32(1, s.drop_socket_upstream);
+    TEST_ASSERT_EQUAL_UINT32(1, s.setup);
     TEST_ASSERT_EQUAL_UINT32(1, s.upstream_timeouts);
 }
 
@@ -58,6 +66,9 @@ void test_reset_clears_all() {
     m.inc_blocked();
     m.inc_drop_parse();
     m.inc_upstream_timeout();
+    m.inc_setup();
+    m.inc_drop_socket_client();
+    m.inc_drop_socket_upstream();
     m.latency(10);
     m.observe_pending(5);
     m.reset();
@@ -66,6 +77,10 @@ void test_reset_clears_all() {
     TEST_ASSERT_EQUAL_UINT32(0, s.blocked);
     TEST_ASSERT_EQUAL_UINT32(0, s.drop_parse);
     TEST_ASSERT_EQUAL_UINT32(0, s.upstream_timeouts);
+    TEST_ASSERT_EQUAL_UINT32(0, s.setup);
+    TEST_ASSERT_EQUAL_UINT32(0, s.drop_socket);
+    TEST_ASSERT_EQUAL_UINT32(0, s.drop_socket_client);
+    TEST_ASSERT_EQUAL_UINT32(0, s.drop_socket_upstream);
     TEST_ASSERT_EQUAL_UINT32(0, s.pending_peak);
     TEST_ASSERT_EQUAL_UINT32(0, s.latency_samples);
     TEST_ASSERT_EQUAL_UINT32(0, s.p50_ms);
@@ -127,6 +142,17 @@ void test_snapshot_reflects_latency() {
     TEST_ASSERT_EQUAL_UINT32(8, s.p99_ms);
 }
 
+void test_percentile_with_explicit_count() {
+    LatencyHist h;
+    for (int i = 0; i < 10; i++) h.add(1);
+    for (int i = 0; i < 10; i++) h.add(1000);
+    TEST_ASSERT_EQUAL_UINT32(1, h.percentile_with_count(95, 10));
+    TEST_ASSERT_EQUAL_UINT32(1024, h.percentile_with_count(95, 20));
+    TEST_ASSERT_EQUAL_UINT32(1024, h.percentile_with_count(100, 20));
+    TEST_ASSERT_EQUAL_UINT32(0, h.percentile_with_count(50, 0));
+    TEST_ASSERT_EQUAL_UINT32(0, h.percentile_with_count(0, 20));
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_initial_snapshot_is_zero);
@@ -137,5 +163,6 @@ int main() {
     RUN_TEST(test_single_sample_all_percentiles);
     RUN_TEST(test_pending_peak_does_not_regress);
     RUN_TEST(test_snapshot_reflects_latency);
+    RUN_TEST(test_percentile_with_explicit_count);
     return UNITY_END();
 }

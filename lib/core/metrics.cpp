@@ -26,15 +26,16 @@ uint32_t LatencyHist::count() const {
     return n;
 }
 
-uint32_t LatencyHist::percentile(double p) const {
-    if (p <= 0.0) return 0;
+uint32_t LatencyHist::percentile(double p) const { return percentile_with_count(p, count()); }
+
+uint32_t LatencyHist::percentile_with_count(double p, uint32_t n) const {
+    if (p <= 0.0 || !n) return 0;
     if (p > 100.0) p = 100.0;
-    uint32_t n = count();
-    if (!n) return 0;
     double r = p * (double)n / 100.0;
     uint32_t rank = (uint32_t)r;
     if ((double)rank < r) rank++;
     if (!rank) rank = 1;
+    if (rank > n) rank = n;
     uint32_t cum = 0;
     for (int i = 0; i < BUCKETS; i++) {
         cum += b_[i].load(std::memory_order_relaxed);
@@ -53,7 +54,9 @@ void Metrics::reset() {
     drop_parse_.store(0, std::memory_order_relaxed);
     drop_pending_.store(0, std::memory_order_relaxed);
     drop_statsq_.store(0, std::memory_order_relaxed);
-    drop_socket_.store(0, std::memory_order_relaxed);
+    drop_socket_client_.store(0, std::memory_order_relaxed);
+    drop_socket_upstream_.store(0, std::memory_order_relaxed);
+    setup_.store(0, std::memory_order_relaxed);
     upstream_timeouts_.store(0, std::memory_order_relaxed);
     pending_peak_.store(0, std::memory_order_relaxed);
     lat_.reset();
@@ -78,13 +81,17 @@ MetricsSnapshot Metrics::snapshot() const {
     s.drop_parse = drop_parse_.load(std::memory_order_relaxed);
     s.drop_pending = drop_pending_.load(std::memory_order_relaxed);
     s.drop_statsq = drop_statsq_.load(std::memory_order_relaxed);
-    s.drop_socket = drop_socket_.load(std::memory_order_relaxed);
+    s.drop_socket_client = drop_socket_client_.load(std::memory_order_relaxed);
+    s.drop_socket_upstream = drop_socket_upstream_.load(std::memory_order_relaxed);
+    s.drop_socket = s.drop_socket_client + s.drop_socket_upstream;
+    s.setup = setup_.load(std::memory_order_relaxed);
     s.upstream_timeouts = upstream_timeouts_.load(std::memory_order_relaxed);
     s.pending_peak = pending_peak_.load(std::memory_order_relaxed);
-    s.latency_samples = lat_.count();
-    s.p50_ms = lat_.percentile(50);
-    s.p95_ms = lat_.percentile(95);
-    s.p99_ms = lat_.percentile(99);
+    uint32_t n = lat_.count();   // um único denominador para amostras e percentis
+    s.latency_samples = n;
+    s.p50_ms = lat_.percentile_with_count(50, n);
+    s.p95_ms = lat_.percentile_with_count(95, n);
+    s.p99_ms = lat_.percentile_with_count(99, n);
     return s;
 }
 

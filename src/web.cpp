@@ -45,15 +45,17 @@ static bool host_ok(httpd_req_t* r) {
 }
 // ---------- utilidades ----------
 struct Buf {
-    char* p; size_t len = 0, cap;
+    char* p; size_t len = 0, cap; bool truncated = false;
     explicit Buf(size_t c) : p((char*)malloc(c)), cap(c) { if (p) p[0] = 0; }
     ~Buf() { free(p); }
     void add(const char* fmt, ...) __attribute__((format(printf, 2, 3))) {
-        if (!p || len >= cap) return;
+        if (!p || len >= cap) { truncated = true; return; }
         va_list ap; va_start(ap, fmt);
         int n = vsnprintf(p + len, cap - len, fmt, ap);
         va_end(ap);
-        if (n > 0) len = len + (size_t)n < cap ? len + n : cap - 1;
+        if (n < 0) { truncated = true; return; }
+        if ((size_t)n >= cap - len) { len = cap - 1; truncated = true; }
+        else len += (size_t)n;
     }
     void str(const char* s) {   // string JSON escapada (nomes podem vir de pacotes hostis)
         add("\"");
@@ -72,10 +74,13 @@ static void ip_txt(uint32_t ip, char* out, size_t cap) {
     snprintf(out, cap, IPSTR, IP2STR(&a));
 }
 
+static esp_err_t send_text(httpd_req_t* r, const char* status, const char* msg);
+
 static esp_err_t send_json(httpd_req_t* r, Buf& b) {
+    if (!b.p || b.truncated) return send_text(r, "500 Internal Server Error", "resposta grande demais");
     httpd_resp_set_type(r, "application/json");
     httpd_resp_set_hdr(r, "Cache-Control", "no-store");
-    return httpd_resp_send(r, b.p ? b.p : "{}", b.p ? b.len : 2);
+    return httpd_resp_send(r, b.p, b.len);
 }
 
 static esp_err_t send_text(httpd_req_t* r, const char* status, const char* msg) {
@@ -170,13 +175,15 @@ static esp_err_t h_stats(httpd_req_t* r) {
     b.add("\"cache_entries\":%u,\"cache_kb\":%u,", (unsigned)h.cache_entries, (unsigned)h.cache_kb);
     MetricsSnapshot m = g_metrics.snapshot();
     b.add("\"metrics\":{\"queries\":%u,\"blocked\":%u,\"cached\":%u,\"forwarded\":%u,\"rewritten\":%u,\"failed\":%u,"
-          "\"drop_parse\":%u,\"drop_pending\":%u,\"drop_statsq\":%u,\"drop_socket\":%u,\"upstream_timeouts\":%u,"
-          "\"pending_peak\":%u,\"lat_samples\":%u,\"p50_ms\":%u,\"p95_ms\":%u,\"p99_ms\":%u},",
+          "\"drop_parse\":%u,\"drop_pending\":%u,\"drop_statsq\":%u,\"drop_socket_client\":%u,"
+          "\"drop_socket_upstream\":%u,\"setup_responses\":%u,\"upstream_timeouts\":%u,"
+          "\"pending_peak\":%u,\"latency_samples\":%u,\"p50_ms\":%u,\"p95_ms\":%u,\"p99_ms\":%u},",
           (unsigned)m.queries, (unsigned)m.blocked, (unsigned)m.cached, (unsigned)m.forwarded, (unsigned)m.rewritten,
           (unsigned)m.failed, (unsigned)m.drop_parse, (unsigned)m.drop_pending, (unsigned)m.drop_statsq,
-          (unsigned)m.drop_socket, (unsigned)m.upstream_timeouts, (unsigned)m.pending_peak,
-          (unsigned)m.latency_samples, (unsigned)m.p50_ms, (unsigned)m.p95_ms, (unsigned)m.p99_ms);
-    b.add("\"heap_min\":%u,\"stacks\":{\"dns\":%u,\"stats\":%u,\"oled\":%u},",
+          (unsigned)m.drop_socket_client, (unsigned)m.drop_socket_upstream, (unsigned)m.setup,
+          (unsigned)m.upstream_timeouts, (unsigned)m.pending_peak, (unsigned)m.latency_samples,
+          (unsigned)m.p50_ms, (unsigned)m.p95_ms, (unsigned)m.p99_ms);
+    b.add("\"heap_min\":%u,\"stack_free_bytes\":{\"dns\":%u,\"stats\":%u,\"oled\":%u},",   // bytes livres (ESP-IDF)
           (unsigned)esp_get_minimum_free_heap_size(), task_stack_wm(dns_task_handle()), task_stack_wm(stats_task_handle()),
           task_stack_wm(oled_task_handle()));
     ip_txt(g_cfg.ip, ip, sizeof ip); ip_txt(g_cfg.gw, gw, sizeof gw); ip_txt(g_cfg.mask, mask, sizeof mask);
