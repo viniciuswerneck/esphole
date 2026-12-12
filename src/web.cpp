@@ -31,11 +31,31 @@ static BloomView* s_bloom;
 static FailThrottle s_auth_throttle;   // httpd atende em uma tarefa só; estado estático é seguro
 static uint32_t now_ms_web() { return (uint32_t)(esp_timer_get_time() / 1000); }
 
-static uint32_t peer_ip(httpd_req_t* r) {
-    sockaddr_in a = {};
-    socklen_t l = sizeof a;
-    if (getpeername(httpd_req_to_sockfd(r), (sockaddr*)&a, &l) != 0) return 0;
-    return a.sin_addr.s_addr;
+// Com CONFIG_LWIP_IPV6 o httpd escuta num socket PF_INET6: clientes IPv4 chegam como
+// endereço mapeado (::ffff:a.b.c.d). Lê como sockaddr_storage e trata as duas famílias.
+// Retorna o IPv4 (ordem de rede) ou 0 para cliente IPv6 puro; em *key6 (se pedido)
+// devolve uma chave estável por cliente IPv6 puro, para o freio de senhas.
+static uint32_t peer_ip(httpd_req_t* r, uint32_t* key6 = nullptr) {
+    if (key6) *key6 = 0;
+    sockaddr_storage ss = {};
+    socklen_t l = sizeof ss;
+    if (getpeername(httpd_req_to_sockfd(r), (sockaddr*)&ss, &l) != 0) return 0;
+    if (ss.ss_family == AF_INET) return ((const sockaddr_in*)&ss)->sin_addr.s_addr;
+#if CONFIG_LWIP_IPV6
+    if (ss.ss_family == AF_INET6) {
+        const uint8_t* b = (const uint8_t*)&((const sockaddr_in6*)&ss)->sin6_addr;
+        static const uint8_t mapped[12] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff};
+        uint32_t v4;
+        memcpy(&v4, b + 12, 4);
+        if (memcmp(b, mapped, sizeof mapped) == 0) return v4;
+        if (key6) {   // FNV-1a dos 16 bytes (colisão só faria dois clientes dividirem o freio)
+            uint32_t h = 2166136261u;
+            for (int i = 0; i < 16; i++) { h ^= b[i]; h *= 16777619u; }
+            *key6 = h ? h : 1;
+        }
+    }
+#endif
+    return 0;
 }
 // Portal: só vale para quem está conectado na rede de configuração.
 static bool setup_client(httpd_req_t* r) { return net_setup_mode() && net_is_ap_client(peer_ip(r)); }
@@ -98,7 +118,9 @@ static esp_err_t send_text(httpd_req_t* r, const char* status, const char* msg) 
 }
 
 static bool authorized(httpd_req_t* r) {
-    uint32_t ip = peer_ip(r);
+    uint32_t key6;
+    uint32_t ip = peer_ip(r, &key6);
+    if (!ip) ip = key6;   // IPv6 puro: chave própria em vez de dividir o "IP 0" com todos
     if (s_auth_throttle.blocked(ip, now_ms_web())) {
         send_text(r, "429 Too Many Requests", "muitas tentativas; aguarde 1 minuto");
         return false;
