@@ -1,17 +1,61 @@
 #include <cstdio>
+#include <ctime>
 #include "esp_log.h"
 #include "esp_system.h"
+#include "esp_task_wdt.h"
 #include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/queue.h"
+#include "freertos/task.h"
 #include "nvs_flash.h"
+#include "app.h"
 #include "config.h"
-#include "storage.h"
+#include "dns_server.h"
 #include "net.h"
+#include "storage.h"
 
-#define ESPHOLE_VERSION "2.0.0"
 static const char* TAG = "main";
 
-static Config g_cfg;
+Config g_cfg;
+Stats g_stats;
+SemaphoreHandle_t g_stats_mu;
 static BloomView g_bloom;
+static QueueHandle_t g_stats_q;
+
+uint32_t uptime_s() { return (uint32_t)(esp_timer_get_time() / 1000000); }
+uint32_t now_unix_or_uptime() { return net_time_valid() ? (uint32_t)time(nullptr) : uptime_s(); }
+
+void app_save_stats() {
+    xSemaphoreTake(g_stats_mu, portMAX_DELAY);
+    bool ok = storage_stats_save(g_stats);
+    xSemaphoreGive(g_stats_mu);
+    ESP_LOGI(TAG, "estatisticas %s", ok ? "salvas" : "NAO salvas");
+}
+
+void app_restart() {
+    app_save_stats();
+    vTaskDelay(pdMS_TO_TICKS(200));
+    esp_restart();
+}
+
+// Núcleo 0: consome eventos do DNS, vira a hora e grava a cada 15 min.
+static void stats_task(void*) {
+    esp_task_wdt_add(nullptr);
+    uint32_t last_save = uptime_s();
+    QueryEvent e;
+    while (true) {
+        esp_task_wdt_reset();
+        bool got = xQueueReceive(g_stats_q, &e, pdMS_TO_TICKS(1000)) == pdTRUE;
+        xSemaphoreTake(g_stats_mu, portMAX_DELAY);
+        g_stats.tick_hour(now_unix_or_uptime() / 3600);
+        if (got) {
+            g_stats.record(e);
+            while (xQueueReceive(g_stats_q, &e, 0) == pdTRUE) g_stats.record(e);
+        }
+        xSemaphoreGive(g_stats_mu);
+        if (uptime_s() - last_save >= 15 * 60) { app_save_stats(); last_save = uptime_s(); }
+    }
+}
 
 static void bloom_benchmark() {
     if (!g_bloom.valid()) return;
@@ -23,7 +67,7 @@ static void bloom_benchmark() {
         hits += g_bloom.contains(name, n);
     }
     int64_t dt = esp_timer_get_time() - t0;
-    ESP_LOGI(TAG, "bloom: 10000 consultas em %lld us (%.2f us cada, %d positivos)", dt, dt / 10000.0, hits);
+    ESP_LOGI(TAG, "bloom: 10000 consultas em %lld us (%d positivos)", dt, hits);
 }
 
 extern "C" void app_main(void) {
@@ -35,12 +79,20 @@ extern "C" void app_main(void) {
     }
     bool combo = net_check_reset_combo();
     config_load(g_cfg);
+    g_stats_mu = xSemaphoreCreateMutex();
+    if (storage_stats_load(g_stats)) ESP_LOGI(TAG, "estatisticas restauradas: %u consultas", (unsigned)g_stats.total());
+
     if (storage_bloom_map(g_bloom))
         ESP_LOGI(TAG, "bloom: %u dominios, k=%u, m=%u bits", (unsigned)g_bloom.header().count, g_bloom.header().k,
                  (unsigned)g_bloom.header().m_bits);
     else
         ESP_LOGW(TAG, "bloom: ausente/invalido — funcionando so como repassador");
     bloom_benchmark();
+
     net_start(g_cfg, combo);
+    g_stats_q = xQueueCreate(64, sizeof(QueryEvent));
+    xTaskCreatePinnedToCore(stats_task, "stats", 4096, nullptr, 5, nullptr, 0);
+    dns_set_setup_mode(net_setup_mode());
+    dns_start(g_cfg, &g_bloom, g_stats_q);
     ESP_LOGI(TAG, "pronto | heap livre %u", (unsigned)esp_get_free_heap_size());
 }
