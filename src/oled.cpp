@@ -31,11 +31,11 @@ static constexpr uint32_t REST_MOVE_MS = 60 * 1000;
 
 static inline uint32_t ms() { return (uint32_t)(esp_timer_get_time() / 1000); }
 
-static void cmd(const uint8_t* c, size_t n) {
+static esp_err_t cmd(const uint8_t* c, size_t n) {
     uint8_t buf[32];
     buf[0] = 0x00;
     memcpy(buf + 1, c, n);
-    i2c_master_transmit(s_dev, buf, n + 1, 50);
+    return i2c_master_transmit(s_dev, buf, n + 1, 50);
 }
 static void cmd1(uint8_t c) { cmd(&c, 1); }
 
@@ -56,8 +56,9 @@ static void set_rest(bool on) {
     power(true);
     if (on == s_rest) return;
     const uint8_t c[] = {0x81, on ? CONTRAST_REST : CONTRAST_FULL};
-    cmd(c, sizeof c);
-    s_rest = on;
+    // Só marca o estado se o display recebeu: uma falha de I²C é tentada de novo no próximo ciclo,
+    // em vez de deixar o modo normal com brilho mínimo até o próximo descanso.
+    if (cmd(c, sizeof c) == ESP_OK) s_rest = on;
 }
 
 // ---------- desenho ----------
