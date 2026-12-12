@@ -94,7 +94,35 @@ Medidos num ESP32-D0WD-V3 a 240 MHz, com o firmware `2.0.0` e a lista completa.
 |---|---|
 | ESP32 DevKit com **ESP32-WROOM-32, 4 MB** | Qualquer placa "ESP32 DevKit V1" serve |
 | Cabo USB de dados | O conversor costuma ser CP2102 ou CH340 |
-| Display **OLED SSD1306 128×64 I²C** (opcional) | SDA → **GPIO21**, SCL → **GPIO22**, VCC → 3V3, GND → GND (endereço 0x3C) |
+| Display **OLED SSD1306 0,96" 128×64 I²C** (opcional) | 4 pinos (GND, VCC, SCL, SDA), endereço 0x3C; veja a ligação abaixo |
+
+### Ligação do display
+
+São só 4 fios, sem resistor nem outro componente:
+
+| Pino do OLED | Pino do ESP32 | Na serigrafia da placa | Cor na foto |
+|---|---|---|---|
+| **GND** | GND | `GND` | preto |
+| **VCC** | 3,3 V | `3V3` | vermelho |
+| **SCL** | GPIO22 | `G22` ou `D22` | verde |
+| **SDA** | GPIO21 | `G21` ou `D21` | azul |
+
+```text
+   OLED SSD1306                 ESP32 DevKit
+  ┌────────────┐
+  │ GND ●──────┼──── preto ────► GND
+  │ VCC ●──────┼──── vermelho ─► 3V3
+  │ SCL ●──────┼──── verde ────► G22  (GPIO22)
+  │ SDA ●──────┼──── azul ─────► G21  (GPIO21)
+  └────────────┘
+```
+
+- **Use 3V3, não 5V/VIN.** A maioria dos módulos aceita 5 V, mas em 3,3 V os sinais ficam no mesmo nível do ESP32.
+- **A ordem dos pinos muda entre fabricantes:** alguns módulos vêm como `VCC GND SCL SDA`. Ligue pelo nome escrito no módulo, não pela posição.
+- No DevKit de 30 e de 38 pinos, G21 e G22 ficam do mesmo lado (o lado do `TX`/`RX`), perto do canto da placa. GND tem dos dois lados.
+- Fios de até uns 20 cm funcionam bem: o barramento roda a 100 kHz justamente para tolerar fios de jumper.
+- Se o display não acender, o log serial mostra `oled: ausente`. Confira SDA e SCL (trocados é o erro mais comum) e o endereço: módulos com o jumper em 0x3D não são reconhecidos.
+- Sem display, o ESP Hole funciona igual; você só perde as telas.
 
 Os botões já vêm na placa: **BOOT** fica no GPIO0, e **EN** é o reset. O firmware não usa o LED, porque a maioria das placas só tem o LED de energia.
 
