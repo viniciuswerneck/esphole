@@ -18,6 +18,7 @@
 #include "buttons.h"
 #include "web.h"
 #include "storage.h"
+#include "sdcard.h"
 
 static const char* TAG = "main";
 
@@ -108,5 +109,13 @@ extern "C" void app_main(void) {
     web_start(net_setup_mode(), &g_bloom);
     oled_start();
     buttons_start();
+    if (sdcard_start()) {
+        SdStatus sd = sdcard_status();
+        ESP_LOGI(TAG, "SD pronto | total=%llu MB livre=%llu MB",
+                 (unsigned long long)(sd.total_bytes / (1024 * 1024)),
+                 (unsigned long long)(sd.free_bytes / (1024 * 1024)));
+    } else {
+        ESP_LOGW(TAG, "SD nao montado (sem cartao ou fiaçao) — seguindo sem SD");
+    }
     ESP_LOGI(TAG, "pronto | heap livre %u", (unsigned)esp_get_free_heap_size());
 }
