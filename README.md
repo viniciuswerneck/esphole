@@ -75,18 +75,20 @@ A primeira versão deste projeto atendia uma consulta por vez e travava esperand
 
 ## Números medidos
 
-Medidos num ESP32-D0WD-V3 a 240 MHz, com o firmware `2.0.0` e a lista completa.
+Medidos num ESP32-D0WD-V3 a 240 MHz, com o firmware `2.1.0` e a lista completa.
 
 | Métrica | Valor |
 |---|---|
 | Checagem na lista (520 mil domínios) | **13,7 µs** por consulta |
-| Resposta vinda do cache, medida pelo Wi‑Fi | 5–6 ms |
-| Tamanho do firmware | 664 KB (de 960 KB disponíveis) |
-| RAM livre depois do boot | ~120 KB |
+| Resposta vinda do cache, medida pelo Wi‑Fi | 5–6 ms (p50) |
+| Vazão sustentada (benchmark UDP) | **300 consultas/s, 0 perdas**, p95 12 ms, p99 28 ms |
+| Sobrevivência a rajada acima da fila | `SERVFAIL` imediato, 0 timeout |
+| Tamanho do firmware | 758 KB (de 960 KB disponíveis) |
+| RAM livre depois do boot | ~100 KB (`heap_min` ~66 KB sob carga) |
 | Taxa de falso positivo da lista | < 0,001 % (estimada) |
 | Tempo até SERVFAIL com a internet fora | ~950 ms (2 tentativas de 450 ms) |
 
-> Vazão sob carga pesada (100+ consultas/s) ainda está sendo ajustada. O uso doméstico fica bem abaixo disso, mas confira as [issues](https://github.com/viniciuswerneck/esphole/issues) antes de usar numa rede grande.
+> O uso doméstico fica bem abaixo de 300 consultas/s. Se for usar numa rede grande, acompanhe `drops` e `pending_peak` no `/api/stats`.
 
 ## Hardware
 

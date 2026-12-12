@@ -6,7 +6,7 @@
 #include "config.h"
 #include "stats.h"
 
-#define ESPHOLE_VERSION "2.0.0"
+#define ESPHOLE_VERSION "2.1.0"
 extern Config g_cfg;
 extern Stats g_stats;
 extern SemaphoreHandle_t g_stats_mu;
