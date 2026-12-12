@@ -10,6 +10,8 @@
 - Freio de força bruta no painel: 5 senhas erradas por IP → bloqueio de 60 s.
 - Suporte inicial a cartão SD (SDSPI no SPI3: MOSI 23, MISO 19, CLK 18, CS 5), montado em
   `/sdcard`; sem cartão o boot segue normalmente.
+- Modo descanso do OLED: em vez de apagar após 10 min, mostra status, bloqueios e um ponto
+  piscando com brilho mínimo, mudando de lugar a cada minuto.
 
 **Melhorias**
 - Drenagem de rajadas por socket (até 16 datagramas) e forward sem cópia extra de 512 bytes.

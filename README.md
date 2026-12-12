@@ -208,7 +208,7 @@ As telas alternam a cada 5 s:
 2. Consultas e bloqueios das últimas 24 h, com porcentagem e consultas por segundo.
 3. Último domínio bloqueado.
 
-O display apaga depois de 10 min sem uso, para não marcar a tela, e acende sozinho por 30 s se o Wi‑Fi ou a internet caírem.
+Depois de 10 min sem uso, o display entra em **modo descanso** em vez de apagar: brilho mínimo, uma linha com o status e os bloqueios das últimas 24 h e um ponto piscando a cada segundo (se o ponto parar, o ESP travou). A linha muda de lugar a cada minuto para não marcar a tela. Um clique no BOOT volta ao normal, e o display acorda sozinho por 30 s se o Wi‑Fi ou a internet caírem.
 
 ### Listas próprias
 

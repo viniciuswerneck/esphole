@@ -12,6 +12,7 @@
 #include "dns_server.h"
 #include "font6x8.h"
 #include "net.h"
+#include "rest_screen.h"
 
 static const char* TAG = "oled";
 static TaskHandle_t s_task = nullptr;
@@ -24,6 +25,9 @@ static volatile uint32_t s_last_activity, s_wake_until, s_system_until, s_toast_
 static volatile int s_screen = 0, s_countdown = -1;
 static char s_toast[22];
 static bool s_on = true;
+static bool s_rest = false;             // modo descanso: brilho mínimo, linha que se move
+static constexpr uint8_t CONTRAST_FULL = 0xCF, CONTRAST_REST = 0x01;
+static constexpr uint32_t REST_MOVE_MS = 60 * 1000;
 
 static inline uint32_t ms() { return (uint32_t)(esp_timer_get_time() / 1000); }
 
@@ -46,6 +50,14 @@ static void power(bool on) {
     if (on == s_on) return;
     cmd1(on ? 0xAF : 0xAE);
     s_on = on;
+}
+
+static void set_rest(bool on) {
+    power(true);
+    if (on == s_rest) return;
+    const uint8_t c[] = {0x81, on ? CONTRAST_REST : CONTRAST_FULL};
+    cmd(c, sizeof c);
+    s_rest = on;
 }
 
 // ---------- desenho ----------
@@ -202,6 +214,26 @@ static void render() {
     flush();
 }
 
+// Descanso: uma linha (status + bloqueios 24 h) e um ponto que pisca a cada 1 s —
+// se o ponto parar, o firmware travou. O bloco troca de lugar a cada minuto.
+static void rest_render(uint32_t now) {
+    char st[24], line[REST_LINE_MAX + 1];
+    const char* status = status_text(st, sizeof st);
+    xSemaphoreTake(g_stats_mu, portMAX_DELAY);
+    uint32_t blocked = g_stats.day_blocked();
+    xSemaphoreGive(g_stats_mu);
+    size_t len = rest_line(line, sizeof line, status, blocked);
+    RestPos p = rest_position(now / REST_MOVE_MS, rest_block_width(len), REST_CHAR_H - 1);
+    clear();
+    text(p.x, p.y, line);
+    if ((now / 1000) % 2 == 0) {
+        int dx = p.x + (int)len * REST_CHAR_W + REST_DOT_GAP - 1;   // -1: a fonte deixa 1 px de espaço
+        for (int x = 0; x < REST_DOT_W; x++)
+            for (int y = 0; y < REST_DOT_W; y++) pixel(dx + x, p.y + 2 + y);
+    }
+    flush();
+}
+
 static bool bad_state() {
     DnsHealth h = dns_health();
     return net_setup_mode() || net_state() == NetState::Offline || (net_state() == NetState::Online && !h.upstream_ok);
@@ -216,8 +248,9 @@ static void oled_task(void*) {
         was_bad = bad;
         bool awake = (now - s_last_activity < SLEEP_MS) || (int32_t)(s_wake_until - now) > 0 || s_countdown >= 0 ||
                      net_setup_mode();
-        if (awake) { power(true); render(); } else { power(false); }
-        vTaskDelay(pdMS_TO_TICKS(awake ? 250 : 500));
+        if (awake) { set_rest(false); render(); }
+        else { set_rest(true); rest_render(now); }   // nunca apaga: tela preta parece ESP morto
+        vTaskDelay(pdMS_TO_TICKS(awake ? 250 : 1000));
     }
 }
 
@@ -262,7 +295,7 @@ void oled_wake(uint32_t seconds) {
     else s_last_activity = now;
 }
 TaskHandle_t oled_task_handle() { return s_task; }
-bool oled_is_on() { return s_on; }
+bool oled_is_on() { return s_on && !s_rest; }   // no descanso, o 1º clique só acorda
 void oled_next_screen() { s_last_activity = ms(); s_screen = (s_screen + 1) % 3; s_screen_changed = ms(); s_system_until = 0; }
 void oled_show_system() { s_last_activity = ms(); s_system_until = ms() + 10000; }
 void oled_countdown(int seconds) { s_last_activity = ms(); s_countdown = seconds; }
