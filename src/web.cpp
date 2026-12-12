@@ -6,6 +6,7 @@
 #include "esp_http_server.h"
 #include "esp_log.h"
 #include "esp_ota_ops.h"
+#include "esp_timer.h"
 #include "esp_system.h"
 #include "esp_wifi.h"
 #include "esp_netif_ip_addr.h"
@@ -18,6 +19,7 @@
 #include "oled.h"
 #include "storage.h"
 #include "metrics.h"
+#include "ratelimit.h"
 
 static const char* TAG = "web";
 extern const uint8_t index_gz_start[] asm("_binary_index_html_gz_start");
@@ -25,6 +27,9 @@ extern const uint8_t index_gz_end[] asm("_binary_index_html_gz_end");
 static BloomView* s_bloom;
 #include "lwip/sockets.h"
 #define s_setup net_setup_mode()
+
+static FailThrottle s_auth_throttle;   // httpd atende em uma tarefa só; estado estático é seguro
+static uint32_t now_ms_web() { return (uint32_t)(esp_timer_get_time() / 1000); }
 
 static uint32_t peer_ip(httpd_req_t* r) {
     sockaddr_in a = {};
@@ -90,6 +95,11 @@ static esp_err_t send_text(httpd_req_t* r, const char* status, const char* msg) 
 }
 
 static bool authorized(httpd_req_t* r) {
+    uint32_t ip = peer_ip(r);
+    if (s_auth_throttle.blocked(ip, now_ms_web())) {
+        send_text(r, "429 Too Many Requests", "muitas tentativas; aguarde 1 minuto");
+        return false;
+    }
     // Escrita exige o cabeçalho X-ESPHole (formulários de outros sites não conseguem mandar sem preflight).
     char x[4];
     if (!host_ok(r) || httpd_req_get_hdr_value_str(r, "X-ESPHole", x, sizeof x) != ESP_OK) {
@@ -107,10 +117,11 @@ static bool authorized(httpd_req_t* r) {
             if (strlen(want) == n) {
                 unsigned char diff = 0;   // comparação em tempo constante
                 for (size_t i = 0; i < n; i++) diff |= dec[i] ^ (unsigned char)want[i];
-                if (!diff) return true;
+                if (!diff) { s_auth_throttle.success(ip); return true; }
             }
         }
     }
+    s_auth_throttle.fail(ip, now_ms_web());
     httpd_resp_set_hdr(r, "WWW-Authenticate", "Basic realm=\"ESP Hole\"");
     send_text(r, "401 Unauthorized", "Senha necessaria");
     return false;
