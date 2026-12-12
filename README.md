@@ -372,7 +372,7 @@ Contribuições são bem-vindas. Abra uma issue descrevendo o problema ou a idei
 Algumas são de propósito, para caber num ESP32 sem PSRAM:
 
 - Só DNS por **UDP**: não há DNS por TCP, DoH ou DoT.
-- O ESP atende só por **IPv4** (os aparelhos recebem normalmente o bloqueio de registros AAAA). **Plano (solução completa):** adicionar um listener UDP IPv6 (`AF_INET6`, porta 53) reutilizando o mesmo pipeline (parse/bloom/cache/forward), habilitar IPv6 no lwIP e anunciar o endereço IPv6 do ESP no roteador (RDNSS/DHCPv6). Enquanto isso, o contorno é configurar o roteador para não anunciar DNS por IPv6 e manter só o DNS IPv4 do ESP.
+- O ESP atende só por **IPv4** (os aparelhos recebem normalmente o bloqueio de registros AAAA). **Plano (solução completa):** adicionar um listener UDP IPv6 (`AF_INET6`, porta 53) reutilizando o mesmo pipeline (parse/bloom/cache/forward), habilitar IPv6 no lwIP e anunciar o endereço IPv6 do ESP no roteador (RDNSS/DHCPv6). Enquanto isso, o contorno é configurar o roteador para não anunciar DNS por IPv6 e manter só o DNS IPv4 do ESP. Ver [`docs/PLANO.md`](docs/PLANO.md).
 - Respostas maiores que 1232 bytes voltam truncadas (TC), e o aparelho repete por outro caminho.
 - Não tem servidor DHCP: quem distribui o DNS é o roteador.
 - Uma lista só, com cerca de 520 mil domínios (limite da partição de 1984 KB).
