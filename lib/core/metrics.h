@@ -1,0 +1,63 @@
+#pragma once
+#include <atomic>
+#include <cstdint>
+
+struct MetricsSnapshot {
+    uint32_t queries = 0;
+    uint32_t blocked = 0;
+    uint32_t cached = 0;
+    uint32_t forwarded = 0;
+    uint32_t rewritten = 0;
+    uint32_t failed = 0;
+    uint32_t drop_parse = 0;
+    uint32_t drop_pending = 0;
+    uint32_t drop_statsq = 0;
+    uint32_t drop_socket = 0;
+    uint32_t upstream_timeouts = 0;
+    uint32_t pending_peak = 0;
+    uint32_t latency_samples = 0;
+    uint32_t p50_ms = 0;
+    uint32_t p95_ms = 0;
+    uint32_t p99_ms = 0;
+};
+
+// Histograma de latência com limites fixos (ms), para percentis baratos.
+class LatencyHist {
+public:
+    static constexpr int BUCKETS = 16;
+    LatencyHist() { reset(); }
+    static uint32_t edge(int i);
+    void add(uint32_t ms);
+    void reset();
+    uint32_t count() const;
+    uint32_t percentile(double p) const;   // 0..100; retorna o limite superior do bucket
+private:
+    std::atomic<uint32_t> b_[BUCKETS];
+};
+
+class Metrics {
+public:
+    Metrics() { reset(); }
+    void reset();
+    void inc_queries() { queries_.fetch_add(1, std::memory_order_relaxed); }
+    void inc_blocked() { blocked_.fetch_add(1, std::memory_order_relaxed); }
+    void inc_cached() { cached_.fetch_add(1, std::memory_order_relaxed); }
+    void inc_forwarded() { forwarded_.fetch_add(1, std::memory_order_relaxed); }
+    void inc_rewritten() { rewritten_.fetch_add(1, std::memory_order_relaxed); }
+    void inc_failed() { failed_.fetch_add(1, std::memory_order_relaxed); }
+    void inc_drop_parse() { drop_parse_.fetch_add(1, std::memory_order_relaxed); }
+    void inc_drop_pending() { drop_pending_.fetch_add(1, std::memory_order_relaxed); }
+    void inc_drop_statsq() { drop_statsq_.fetch_add(1, std::memory_order_relaxed); }
+    void inc_drop_socket() { drop_socket_.fetch_add(1, std::memory_order_relaxed); }
+    void inc_upstream_timeout() { upstream_timeouts_.fetch_add(1, std::memory_order_relaxed); }
+    void latency(uint32_t ms) { lat_.add(ms); }
+    void observe_pending(int used);
+    MetricsSnapshot snapshot() const;
+private:
+    std::atomic<uint32_t> queries_, blocked_, cached_, forwarded_, rewritten_, failed_;
+    std::atomic<uint32_t> drop_parse_, drop_pending_, drop_statsq_, drop_socket_;
+    std::atomic<uint32_t> upstream_timeouts_, pending_peak_;
+    LatencyHist lat_;
+};
+
+extern Metrics g_metrics;
