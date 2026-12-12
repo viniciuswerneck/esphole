@@ -1,0 +1,92 @@
+#include <unity.h>
+#include <set>
+#include "pending.h"
+
+void setUp() {}
+void tearDown() {}
+
+static uint32_t seed = 1;
+static uint16_t rng() { seed = seed * 1103515245u + 12345u; return (uint16_t)(seed >> 16); }
+static uint16_t bad_rng() { static uint16_t v = 0; return (uint16_t)(v++ % 3); }   // força colisões
+
+void test_alloc_unique_ids() {
+    PendingTable t; std::set<uint16_t> ids;
+    for (int i = 0; i < 32; i++) { Pending* p = t.alloc(0, rng); TEST_ASSERT_NOT_NULL(p); ids.insert(p->up_id); }
+    TEST_ASSERT_EQUAL(32, ids.size());
+    TEST_ASSERT_EQUAL(32, t.used());
+    TEST_ASSERT_NULL(t.alloc(0, rng));            // 33ª: o servidor responde SERVFAIL
+}
+void test_alloc_unique_with_colliding_rng() {
+    PendingTable t;
+    Pending* a = t.alloc(0, bad_rng); Pending* b = t.alloc(0, bad_rng); Pending* c = t.alloc(0, bad_rng);
+    TEST_ASSERT_NOT_NULL(a); TEST_ASSERT_NOT_NULL(b); TEST_ASSERT_NOT_NULL(c);
+    TEST_ASSERT_TRUE(a->up_id != b->up_id && b->up_id != c->up_id && a->up_id != c->up_id);
+}
+void test_find_unknown_id_null() {
+    PendingTable t; Pending* p = t.alloc(0, rng);
+    TEST_ASSERT_EQUAL_PTR(p, t.find(p->up_id));
+    TEST_ASSERT_NULL(t.find((uint16_t)(p->up_id + 1)));
+    t.release(p);
+    TEST_ASSERT_NULL(t.find(p->up_id));
+    TEST_ASSERT_EQUAL(0, t.used());
+}
+void test_expire_calls_callback_after_450ms() {
+    PendingTable t; t.alloc(0, rng); int calls = 0;
+    t.expire(449, UPSTREAM_TIMEOUT_MS, [&](Pending*) { calls++; });
+    TEST_ASSERT_EQUAL(0, calls);
+    t.expire(450, UPSTREAM_TIMEOUT_MS, [&](Pending* p) { calls++; t.release(p); });
+    TEST_ASSERT_EQUAL(1, calls);
+    TEST_ASSERT_EQUAL(0, t.used());
+}
+void test_failover_after_3_timeouts() {
+    UpstreamSet u; uint32_t ips[2] = {1, 2}; u.set(ips, 2);
+    TEST_ASSERT_EQUAL(0, u.active());
+    u.on_timeout(0, 0); u.on_timeout(0, 0);
+    TEST_ASSERT_EQUAL(0, u.active());
+    u.on_timeout(0, 0);
+    TEST_ASSERT_EQUAL(1, u.active());
+    TEST_ASSERT_FALSE(u.all_down());
+    u.on_timeout(1, 0); u.on_timeout(1, 0); u.on_timeout(1, 0);
+    TEST_ASSERT_TRUE(u.all_down());
+    u.on_success(1, 10);
+    TEST_ASSERT_FALSE(u.all_down());
+}
+void test_success_resets_fail_count() {
+    UpstreamSet u; uint32_t ips[2] = {1, 2}; u.set(ips, 2);
+    u.on_timeout(0, 0); u.on_timeout(0, 0); u.on_success(0, 0); u.on_timeout(0, 0); u.on_timeout(0, 0);
+    TEST_ASSERT_EQUAL(0, u.active());
+}
+void test_retry_primary_after_60s() {
+    UpstreamSet u; uint32_t ips[2] = {1, 2}; u.set(ips, 2);
+    for (int i = 0; i < 3; i++) u.on_timeout(0, 1000);
+    TEST_ASSERT_EQUAL(1, u.active());
+    u.tick(1000 + 59999); TEST_ASSERT_EQUAL(1, u.active());
+    u.tick(1000 + 60000); TEST_ASSERT_EQUAL(0, u.active());
+}
+void test_index_of() {
+    UpstreamSet u; uint32_t ips[2] = {111, 222}; u.set(ips, 2);
+    TEST_ASSERT_EQUAL(1, u.index_of(222)); TEST_ASSERT_EQUAL(-1, u.index_of(333));
+}
+void test_two_tries_total_under_1s() {
+    PendingTable t; UpstreamSet u; uint32_t ips[2] = {1, 2}; u.set(ips, 2);
+    Pending* p = t.alloc(0, rng); p->first_ms = 0; p->tries = 1; p->upstream = 0;
+    uint32_t gave_up_at = 0;
+    for (uint32_t now = 0; now <= 2000 && t.used(); now += 50) {
+        t.expire(now, UPSTREAM_TIMEOUT_MS, [&](Pending* x) {
+            u.on_timeout(x->upstream, now);
+            if (x->tries < MAX_TRIES) { x->tries++; x->upstream = u.next_after(x->upstream); x->sent_ms = now; }
+            else { gave_up_at = now - x->first_ms; t.release(x); }
+        });
+    }
+    TEST_ASSERT_EQUAL(900, gave_up_at);
+    TEST_ASSERT_TRUE(gave_up_at < 1000);
+}
+
+int main() {
+    UNITY_BEGIN();
+    RUN_TEST(test_alloc_unique_ids); RUN_TEST(test_alloc_unique_with_colliding_rng); RUN_TEST(test_find_unknown_id_null);
+    RUN_TEST(test_expire_calls_callback_after_450ms); RUN_TEST(test_failover_after_3_timeouts);
+    RUN_TEST(test_success_resets_fail_count); RUN_TEST(test_retry_primary_after_60s); RUN_TEST(test_index_of);
+    RUN_TEST(test_two_tries_total_under_1s);
+    return UNITY_END();
+}
