@@ -9,12 +9,17 @@ static constexpr uint8_t FAILS_TO_SWITCH = 3;
 static constexpr uint32_t PRIMARY_RETRY_MS = 60000;
 static constexpr size_t PENDING_QUERY_MAX = 512;   // consultas reais têm < 100 bytes; maiores recebem SERVFAIL
 
+struct PendingClient {
+    uint8_t family;          // 4 = IPv4, 6 = IPv6
+    uint16_t port;           // ordem de rede
+    uint8_t addr[16];        // IPv4 nos 4 primeiros bytes
+};
+
 struct Pending {
     bool used;
     uint16_t up_id;
     uint16_t client_id;
-    uint32_t client_ip;      // ordem de rede
-    uint16_t client_port;    // ordem de rede
+    PendingClient client;
     Question q;
     uint32_t sent_ms;        // último envio
     uint32_t first_ms;       // chegada da consulta (para latência)

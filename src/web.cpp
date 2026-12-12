@@ -164,10 +164,12 @@ static esp_err_t h_index(httpd_req_t* r) {
 static esp_err_t h_stats(httpd_req_t* r) {
     Buf b(8192);
     DnsHealth h = dns_health();
-    char ip[20], gw[20], mask[20], u0[20], u1[20];
+    char ip[20], gw[20], mask[20], u0[20], u1[20], ip6[48] = "";
     ip_txt(net_ip(), ip, sizeof ip);
-    b.add("{\"version\":\"%s\",\"uptime\":%u,\"heap\":%u,\"setup\":%s,\"ip\":\"%s\",\"rssi\":%d,", ESPHOLE_VERSION,
-          (unsigned)uptime_s(), (unsigned)esp_get_free_heap_size(), setup_client(r) ? "true" : "false", ip, net_rssi());
+    net_ip6(ip6, sizeof ip6);
+    b.add("{\"version\":\"%s\",\"uptime\":%u,\"heap\":%u,\"setup\":%s,\"ip\":\"%s\",\"ip6\":\"%s\",\"rssi\":%d,",
+          ESPHOLE_VERSION, (unsigned)uptime_s(), (unsigned)esp_get_free_heap_size(),
+          setup_client(r) ? "true" : "false", ip, ip6, net_rssi());
     b.add("\"upstream_ok\":%s,\"bloom_ok\":%s,\"bloom_count\":%u,\"paused\":%u,\"pending\":%d,\"drops\":%u,",
           h.upstream_ok ? "true" : "false", h.bloom_ok ? "true" : "false",
           h.bloom_ok && s_bloom ? (unsigned)s_bloom->header().count : 0u, (unsigned)dns_pause_remaining(), h.pending,

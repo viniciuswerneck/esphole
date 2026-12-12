@@ -1,4 +1,6 @@
 #include <unity.h>
+#include <arpa/inet.h>
+#include <cstring>
 #include <set>
 #include "pending.h"
 
@@ -29,6 +31,19 @@ void test_used_peak_tracks_transient_max() {
     Pending* again = t.alloc(0, rng);
     TEST_ASSERT_NOT_NULL(again);
     TEST_ASSERT_EQUAL(PendingTable::N, t.peak());
+}
+
+void test_pending_client_address_v6() {
+    PendingTable t;
+    Pending* p = t.alloc(0, rng);
+    p->client.family = 6;
+    p->client.port = htons(5353);
+    const uint8_t a[16] = {0xfe, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1};
+    memcpy(p->client.addr, a, 16);
+    Pending* f = t.find(p->up_id);
+    TEST_ASSERT_EQUAL_UINT8(6, f->client.family);
+    TEST_ASSERT_EQUAL_UINT16(htons(5353), f->client.port);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(a, f->client.addr, 16);
 }
 
 void test_alloc_unique_with_colliding_rng() {
@@ -99,7 +114,7 @@ void test_two_tries_total_under_1s() {
 
 int main() {
     UNITY_BEGIN();
-    RUN_TEST(test_alloc_unique_ids); RUN_TEST(test_used_peak_tracks_transient_max); RUN_TEST(test_alloc_unique_with_colliding_rng); RUN_TEST(test_find_unknown_id_null);
+    RUN_TEST(test_alloc_unique_ids); RUN_TEST(test_used_peak_tracks_transient_max); RUN_TEST(test_pending_client_address_v6); RUN_TEST(test_alloc_unique_with_colliding_rng); RUN_TEST(test_find_unknown_id_null);
     RUN_TEST(test_expire_calls_callback_after_450ms); RUN_TEST(test_failover_after_3_timeouts);
     RUN_TEST(test_success_resets_fail_count); RUN_TEST(test_retry_primary_after_60s); RUN_TEST(test_index_of);
     RUN_TEST(test_two_tries_total_under_1s);

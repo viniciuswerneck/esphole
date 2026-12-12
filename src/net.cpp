@@ -1,9 +1,11 @@
 #include "net.h"
+#include <cstdio>
 #include <cstring>
 #include <ctime>
 #include "esp_event.h"
 #include "esp_log.h"
 #include "esp_netif.h"
+#include "esp_netif_ip_addr.h"
 #include "esp_netif_sntp.h"
 #include "esp_system.h"
 #include "esp_timer.h"
@@ -158,6 +160,16 @@ void net_poll() { if (s_fallback_due) { s_fallback_due = false; start_ap(true); 
 NetState net_state() { return s_state; }
 bool net_setup_mode() { return s_setup; }
 uint32_t net_ip() { return s_ip; }
+bool net_ip6(char* out, size_t cap) {
+    if (!out || !cap) return false;
+    out[0] = 0;
+    if (!s_sta) return false;
+    esp_ip6_addr_t a;
+    if (esp_netif_get_ip6_global(s_sta, &a) != ESP_OK &&
+        esp_netif_get_ip6_linklocal(s_sta, &a) != ESP_OK) return false;
+    snprintf(out, cap, IPV6STR, IPV62STR(a));
+    return true;
+}
 bool net_time_valid() { return time(nullptr) > 1700000000; }
 void net_enter_setup() { config_erase_wifi(); esp_restart(); }
 bool net_is_ap_client(uint32_t ip) { const uint8_t* b = (const uint8_t*)&ip; return b[0] == 192 && b[1] == 168 && b[2] == 4; }

@@ -1,4 +1,5 @@
 #pragma once
+#include <cstddef>
 #include <cstdint>
 #include "config.h"
 
@@ -10,6 +11,7 @@ void net_start(const Config& c, bool force_setup);
 NetState net_state();
 bool net_setup_mode();                 // AP de configuração ativo (com ou sem STA)
 uint32_t net_ip();                     // IP da estação (ordem de rede), 0 se sem IP
+bool net_ip6(char* out, size_t cap);   // primeiro endereço IPv6 global ou link-local
 bool net_time_valid();
 void net_enter_setup();                // apaga o Wi‑Fi e reinicia em modo AP
 int net_rssi();
