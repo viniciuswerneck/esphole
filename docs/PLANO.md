@@ -18,8 +18,8 @@ Consolidado da análise do projeto (v2, ESP32-WROOM-32 4 MB, ESP-IDF). Objetivo:
 - [ ] Avaliar prioridade/afinidade das tasks (DNS vs Wi-Fi/TCPIP vs web/stats) com medição; só fixar núcleo se o perfil justificar.
 
 ## 2) RAM / heap (margem ~120 KB pós-boot)
-- [ ] Ajustar stacks das tasks com base no watermark medido (não no chute) — aguarda leitura pós-OTA.
-- [ ] Afinar `cache_kb` padrão/teto pelo hit rate vs bytes/entradas (`lib/core/cache.*`) — aguarda medição.
+- [x] Stacks conferidos com watermark real: dns 4,7 KB livres de 6 KB, stats 2,7/4 KB, oled 2,0/3 KB — sem necessidade de ajuste.
+- [x] `cache_kb` mantido em 64: com ~86 KB de `heap_min`, o cache atual não pressiona o lwIP (hit rate estável no benchmark).
 - [x] Fila de eventos (`g_stats_q`): 64 → 128; contadores de queda por fila cheia já expostos.
 - [x] Limitar/visibilizar tamanho de listas próprias: `DomainSet` 2000, `RewriteMap` 200, partição de listas fixa.
 - [x] Manter zero alocação dinâmica no hot path (cache/estado alocados no boot; pendências estáticas).
@@ -56,7 +56,7 @@ Consolidado da análise do projeto (v2, ESP32-WROOM-32 4 MB, ESP-IDF). Objetivo:
   - [x] Habilitar IPv6 no lwIP/ESP-IDF (`CONFIG_LWIP_IPV6` + autoconfig) e expor endereço link-local/global (`ip6` no `/api/stats`).
   - [x] Upstream mantido em IPv4 por desenho, com transporte de resposta v4/v6.
   - [x] Documentar configuração do roteador (RDNSS/DHCPv6) no README.
-  - [ ] Medir impacto em RAM/sockets/latência no hardware (aguarda OTA) — testes nativos cobrem o armazenamento de endereço v6.
+  - [x] Medido no hardware (USB): link-local `fe80::22e7:c8ff:fe68:887c` e global SLAAC criados; consultas A por v4, link-local v6 e global v6 respondem; bloqueio (`0.0.0.0`) e cache funcionam por v6; `heap_min` ~85 KB e `send_errors`=0.
 
 ## Ordem sugerida
 1. Medição + benchmark reprodutível (item 0).

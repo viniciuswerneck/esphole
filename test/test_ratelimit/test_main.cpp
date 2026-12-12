@@ -57,6 +57,19 @@ void test_eviction_prefers_non_blocked_slot() {
     TEST_ASSERT_TRUE(t.blocked(IP3, 1000));
 }
 
+void test_eviction_sacrifices_earliest_expiring_block() {
+    FailThrottle t;
+    for (uint32_t i = 0; i < FailThrottle::MAX_FAILS; i++) t.fail(IP1, 0);        // expira em 60000
+    for (uint32_t i = 0; i < FailThrottle::MAX_FAILS; i++) t.fail(IP2, 1000);     // expira em 61000
+    for (uint32_t i = 0; i < FailThrottle::MAX_FAILS; i++) t.fail(IP3, 2000);     // 62000
+    for (uint32_t i = 0; i < FailThrottle::MAX_FAILS; i++) t.fail(IP1 + 100, 3000);  // 63000
+    // Todos os 4 slots ativos: a vítima tem que ser o bloqueio que expira primeiro (IP1).
+    t.fail(IP1 + 200, 4000);
+    TEST_ASSERT_FALSE(t.blocked(IP1, 4000));
+    TEST_ASSERT_TRUE(t.blocked(IP2, 4000));
+    TEST_ASSERT_TRUE(t.blocked(IP3, 4000));
+}
+
 void test_stale_failures_do_not_accumulate_forever() {
     FailThrottle t;
     for (uint32_t i = 0; i < FailThrottle::MAX_FAILS - 1; i++) t.fail(IP1, 0);
@@ -73,6 +86,7 @@ int main() {
     RUN_TEST(test_success_resets_failures);
     RUN_TEST(test_ips_are_independent);
     RUN_TEST(test_eviction_prefers_non_blocked_slot);
+    RUN_TEST(test_eviction_sacrifices_earliest_expiring_block);
     RUN_TEST(test_stale_failures_do_not_accumulate_forever);
     return UNITY_END();
 }

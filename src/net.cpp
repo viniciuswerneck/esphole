@@ -24,7 +24,9 @@ static uint32_t s_backoff_ms = 1000;
 static bool s_sntp_started = false;
 static Config s_cfg;
 static volatile bool s_fallback_due = false;
-static bool s_ip6_ll = false;
+#if CONFIG_LWIP_IPV6
+static bool s_ip6_ll = false;   // link-local criado neste ciclo de conexão
+#endif
 
 // ---------- combo de resets (contador na NVS: a RAM RTC não sobrevive ao EN em todas as placas) ----------
 static void set_rst_count(uint8_t v) {
@@ -76,24 +78,25 @@ static void start_ap(bool keep_sta) {
 }
 
 // ---------- estação ----------
+#if CONFIG_LWIP_IPV6
+// O IDF não cria o link-local sozinho. Só dá para criar com o netif já "up",
+// ou seja, a partir do GOT_IP (o connected ainda roda antes do esp_netif_up).
+static void ensure_ip6_linklocal() {
+    if (!s_sta || s_ip6_ll) return;
+    esp_err_t e = esp_netif_create_ip6_linklocal(s_sta);
+    s_ip6_ll = e == ESP_OK;
+    if (e == ESP_OK) ESP_LOGI(TAG, "IPv6 link-local criado (DAD em andamento)");
+    else ESP_LOGW(TAG, "IPv6 link-local falhou: %s", esp_err_to_name(e));
+}
+#endif
+
 static void on_event(void*, esp_event_base_t base, int32_t id, void* data) {
     if (base == WIFI_EVENT && id == WIFI_EVENT_STA_START) {
         esp_wifi_connect();
-    } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_CONNECTED) {
-#if CONFIG_LWIP_IPV6
-        // O IDF não cria o link-local sozinho; sem ele não há SLAAC nem como o roteador anunciar o ESP.
-        if (s_sta && !s_ip6_ll) {
-            esp_err_t e = esp_netif_create_ip6_linklocal(s_sta);
-            s_ip6_ll = e == ESP_OK;
-            if (e == ESP_OK) {
-                char b[48];
-                ESP_LOGI(TAG, "IPv6 link-local: %s", net_ip6(b, sizeof b) ? b : "?");
-            } else {
-                ESP_LOGW(TAG, "IPv6 link-local falhou: %s", esp_err_to_name(e));
-            }
-        }
-#endif
     } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
+#if CONFIG_LWIP_IPV6
+        s_ip6_ll = false;   // o disconnect invalida todos os endereços IPv6 do netif
+#endif
         s_ip = 0;
         if (!s_setup) s_state = s_ever_online ? NetState::Offline : NetState::Connecting;
         esp_timer_stop(s_reconnect);
@@ -107,11 +110,23 @@ static void on_event(void*, esp_event_base_t base, int32_t id, void* data) {
         ESP_LOGI(TAG, "conectado: " IPSTR, IP2STR(&ev->ip_info.ip));
         s_ever_online = true;
         s_state = NetState::Online;
+#if CONFIG_LWIP_IPV6
+        ensure_ip6_linklocal();
+#endif
         if (!s_sntp_started) {
             esp_sntp_config_t sc = ESP_NETIF_SNTP_DEFAULT_CONFIG("pool.ntp.org");
             esp_netif_sntp_init(&sc);
             s_sntp_started = true;
         }
+#if CONFIG_LWIP_IPV6
+    } else if (base == IP_EVENT && id == IP_EVENT_GOT_IP6) {
+        auto* ev = (ip_event_got_ip6_t*)data;
+        char b[48];
+        snprintf(b, sizeof b, IPV6STR, IPV62STR(ev->ip6_info.ip));
+        const uint8_t* raw = (const uint8_t*)&ev->ip6_info.ip.addr[0];
+        bool ll = raw[0] == 0xfe && (raw[1] & 0xc0) == 0x80;
+        ESP_LOGI(TAG, "IPv6 %s: %s", ll ? "link-local" : "global", b);
+#endif
     }
 }
 
@@ -140,6 +155,9 @@ void net_start(const Config& c, bool force_setup) {
     esp_wifi_set_storage(WIFI_STORAGE_RAM);
     esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, on_event, nullptr);
     esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, on_event, nullptr);
+#if CONFIG_LWIP_IPV6
+    esp_event_handler_register(IP_EVENT, IP_EVENT_GOT_IP6, on_event, nullptr);
+#endif
 
     esp_timer_create_args_t ra = {};
     ra.callback = [](void*) { esp_wifi_connect(); };
