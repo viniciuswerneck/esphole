@@ -19,6 +19,7 @@
   nos pontos e tela de sistema com sinal e motivo do último reinício.
 - Desenho das telas em `lib/core/screens` com testes de layout no PC e prévia colorida
   (`tools/oled_preview.py`).
+- Licença MIT.
 - Motivo do último reinício no painel (Sistema), em `/api/stats` (`reset_reason`,
   `reset_problem`) e no log do boot.
 

@@ -38,6 +38,7 @@ Escrito do zero em ESP-IDF, cabe num ESP32-WROOM-32 comum (4 MB de flash, sem PS
 - [Problemas comuns](#problemas-comuns)
 - [Limitações](#limitações)
 - [Créditos](#créditos)
+- [Licença](#licença)
 
 ---
 
@@ -401,6 +402,10 @@ Algumas são de propósito, para caber num ESP32 sem PSRAM:
 Inspirado no [ESP_hole](https://github.com/twedds95/ESP_hole), de twedds95, que serviu de primeira versão deste projeto. O v2 é uma reescrita completa.
 
 Listas de bloqueio: [AdGuard](https://github.com/AdguardTeam/HostlistsRegistry), [HaGeZi](https://github.com/hagezi/dns-blocklists), [EasyList](https://easylist.to/), [Peter Lowe](https://pgl.yoyo.org/adservers/), [Perflyst](https://github.com/Perflyst/PiHoleBlocklist), [RPiList](https://github.com/RPiList/specials) e [Phishing Army](https://phishing.army/).
+
+## Licença
+
+Código sob a [licença MIT](LICENSE): pode usar, copiar, modificar e vender, desde que mantenha o aviso de copyright. As listas de bloqueio baixadas pelo `tools/build_bloom.py` têm licenças próprias.
 
 ---
 
