@@ -194,10 +194,13 @@ static void screen_main() {
     xSemaphoreGive(g_stats_mu);
     hline(0, 127, 48);
     icon(0, 54, ICON_BLOCK);
+    char pct[8];
+    snprintf(pct, sizeof pct, "%u%%", (unsigned)percent(bl, q));
+    int px = 128 - text_width(pct);
     snprintf(l, sizeof l, "%u bloqueados", (unsigned)bl);
+    if (11 + text_width(l) > px - 4) snprintf(l, sizeof l, "%u bloq", (unsigned)bl);   // não encosta no %
     text(11, 55, l);
-    snprintf(l, sizeof l, "%u%%", (unsigned)percent(bl, q));
-    text(128 - text_width(l), 55, l);
+    text(px, 55, pct);
 }
 
 // Gráfico das últimas 24 h: barra vazada = consultas, parte cheia = bloqueadas.
