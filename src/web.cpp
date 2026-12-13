@@ -360,6 +360,26 @@ static esp_err_t h_settings(httpd_req_t* r) {
     return ESP_OK;
 }
 
+// Imagem atual do OLED em PBM (texto), para conferir o display à distância.
+// Aberta como /api/stats (mostra os mesmos dados), exceto no modo configuração: aquela tela tem a senha do AP.
+static esp_err_t h_oled(httpd_req_t* r) {
+    if (net_setup_mode()) { send_text(r, "403 Forbidden", "indisponivel no modo configuracao"); return ESP_OK; }
+    static uint8_t img[1024];
+    char state[96];
+    if (!oled_snapshot(img, state, sizeof state)) { send_text(r, "404 Not Found", "sem display"); return ESP_OK; }
+    Buf b(128 * 64 + 256);
+    b.add("P1\n# %s\n128 64\n", state);
+    for (int y = 0; y < 64; y++) {
+        char row[129];
+        for (int x = 0; x < 128; x++) row[x] = (img[(y >> 3) * 128 + x] >> (y & 7)) & 1 ? '1' : '0';
+        row[128] = 0;
+        b.add("%s\n", row);
+    }
+    httpd_resp_set_type(r, "image/x-portable-bitmap");
+    if (!b.p || b.truncated) { send_text(r, "500 Internal Server Error", "sem memoria"); return ESP_OK; }
+    return httpd_resp_send(r, b.p, b.len);
+}
+
 static esp_err_t h_reboot(httpd_req_t* r) {
     if (!authorized(r)) return ESP_OK;
     send_text(r, "200 OK", "reiniciando");
@@ -491,7 +511,7 @@ void web_start(bool setup_mode, BloomView* bloom) {
         {"/", HTTP_GET, h_index},          {"/api/stats", HTTP_GET, h_stats},   {"/api/recent", HTTP_GET, h_recent},
         {"/api/lists", HTTP_GET, h_lists_get}, {"/api/lists", HTTP_PUT, h_lists_put}, {"/api/pause", HTTP_POST, h_pause},
         {"/api/settings", HTTP_POST, h_settings}, {"/api/reboot", HTTP_POST, h_reboot}, {"/api/ota", HTTP_POST, h_ota},
-        {"/api/bloom", HTTP_POST, h_bloom}, {"/api/scan", HTTP_GET, h_scan}, {"/api/setup", HTTP_POST, h_setup},
+        {"/api/bloom", HTTP_POST, h_bloom}, {"/api/scan", HTTP_GET, h_scan}, {"/api/setup", HTTP_POST, h_setup}, {"/api/oled", HTTP_GET, h_oled},
     };
     for (auto& rt : routes) {
         httpd_uri_t u = {};

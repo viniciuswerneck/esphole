@@ -20,10 +20,12 @@ OFF, BG, LABEL = (10, 12, 16), (28, 28, 30), (200, 200, 200)
 
 
 def read_pbm(path: Path) -> list[list[int]]:
-    tokens = path.read_text().split()
+    lines = [ln.split("#", 1)[0] for ln in path.read_text().splitlines()]   # PBM aceita comentários
+    tokens = " ".join(lines).split()
     assert tokens[0] == "P1", path
     w, h = int(tokens[1]), int(tokens[2])
-    bits = [int(t) for t in tokens[3:3 + w * h]]
+    digits = "".join(tokens[3:])          # P1 permite bits colados ("0101") ou separados
+    bits = [int(ch) for ch in digits[:w * h]]
     return [bits[y * w:(y + 1) * w] for y in range(h)]
 
 

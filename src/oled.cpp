@@ -297,3 +297,11 @@ void oled_toast(const char* msg) {
     s_toast_until = ms() + 2000;
     poke();
 }
+
+bool oled_snapshot(uint8_t* out1024, char* state, int cap) {
+    if (!s_task) return false;
+    memcpy(out1024, fb, 1024);
+    snprintf(state, cap, "on=%d rest=%d screen=%d degraded=%d recoveries=%u", s_on ? 1 : 0, s_rest ? 1 : 0, (int)s_screen,
+             s_link.degraded() ? 1 : 0, (unsigned)s_link.recoveries());
+    return true;
+}
