@@ -20,6 +20,11 @@
 #include "storage.h"
 #include "metrics.h"
 #include "ratelimit.h"
+#include "reset_reason.h"
+
+// reset_reason.cpp usa os números do enum do IDF; trava aqui se um dia mudarem.
+static_assert(ESP_RST_POWERON == 1 && ESP_RST_SW == 3 && ESP_RST_PANIC == 4 && ESP_RST_WDT == 7 && ESP_RST_BROWNOUT == 9,
+              "esp_reset_reason_t mudou: revise lib/core/reset_reason.cpp");
 
 static const char* TAG = "web";
 extern const uint8_t index_gz_start[] asm("_binary_index_html_gz_start");
@@ -224,6 +229,8 @@ static esp_err_t h_stats(httpd_req_t* r) {
           (unsigned)m.drop_socket_client, (unsigned)m.drop_socket_upstream, (unsigned)m.setup,
           (unsigned)m.send_errors, (unsigned)m.upstream_timeouts, (unsigned)m.pending_peak, (unsigned)m.latency_samples,
           (unsigned)m.p50_ms, (unsigned)m.p95_ms, (unsigned)m.p99_ms);
+    int rr = (int)esp_reset_reason();
+    b.add("\"reset_reason\":\"%s\",\"reset_problem\":%s,", reset_reason_text(rr), reset_reason_is_problem(rr) ? "true" : "false");
     b.add("\"heap_min\":%u,\"stack_free_bytes\":{\"dns\":%u,\"stats\":%u,\"oled\":%u},",   // bytes livres (ESP-IDF)
           (unsigned)esp_get_minimum_free_heap_size(), task_stack_wm(dns_task_handle()), task_stack_wm(stats_task_handle()),
           task_stack_wm(oled_task_handle()));

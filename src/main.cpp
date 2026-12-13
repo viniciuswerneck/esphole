@@ -20,6 +20,7 @@
 #include "storage.h"
 #include "metrics.h"
 #include "sdcard.h"
+#include "reset_reason.h"
 
 static const char* TAG = "main";
 
@@ -103,7 +104,8 @@ static void bloom_benchmark() {
 }
 
 extern "C" void app_main(void) {
-    ESP_LOGI(TAG, "ESP Hole v2 %s | heap livre %u", ESPHOLE_VERSION, (unsigned)esp_get_free_heap_size());
+    ESP_LOGI(TAG, "ESP Hole v2 %s | heap livre %u | ultimo reinicio: %s", ESPHOLE_VERSION,
+             (unsigned)esp_get_free_heap_size(), reset_reason_text((int)esp_reset_reason()));
     esp_err_t err = nvs_flash_init();
     if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
         nvs_flash_erase();

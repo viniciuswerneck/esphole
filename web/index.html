@@ -131,7 +131,7 @@ function render(s){S=s;setStatus(s);$('#ver').textContent='v'+s.version;
  $('#c_bl').textContent=s.bloom_ok?fmt(s.bloom_count):'ausente';$('#c_up').textContent=s.upstream_ok?'upstream ok':'upstream FORA';
  $('#pz').textContent=s.paused?'pausado, volta em '+Math.ceil(s.paused/60)+' min':'';
  chart(s.hours);table('#t_q',s.top_q,'q');table('#t_b',s.top_b,'b');
- const up=s.uptime;$('#sys').textContent=`Versão ${s.version} · ligado há ${Math.floor(up/86400)}d ${Math.floor(up/3600)%24}h ${Math.floor(up/60)%60}min · memória livre ${Math.round(s.heap/1024)} KB · sinal ${s.rssi} dBm · pendentes ${s.pending} · descartes ${s.drops}`;
+ const up=s.uptime;$('#sys').textContent=`Versão ${s.version} · ligado há ${Math.floor(up/86400)}d ${Math.floor(up/3600)%24}h ${Math.floor(up/60)%60}min · memória livre ${Math.round(s.heap/1024)} KB · sinal ${s.rssi} dBm · pendentes ${s.pending} · descartes ${s.drops} · último reinício: ${s.reset_problem?'⚠ ':''}${s.reset_reason||'?'}`;
  const f=$('#fset');if(!f._filled){const st=s.settings;f.up0.value=st.up0;f.up1.value=st.up1=='0.0.0.0'?'':st.up1;f.cache_kb.value=st.cache_kb;f.static.checked=st.static;
   f.ip.value=st.static?st.ip:'';f.mask.value=st.mask;f.gw.value=st.static?st.gw:'';$('#wifi').textContent='Wi‑Fi: '+st.ssid;f._filled=true}}
 
