@@ -29,6 +29,8 @@
   lido também de endereços IPv4 mapeados (`::ffff:a.b.c.d`).
 - Freio de senhas conta só requisições que trazem credencial e separa clientes IPv6.
 - Barramento SPI do SD é liberado quando a montagem falha.
+- OLED se recupera sozinho de falhas no I²C (reset do barramento + reinicialização, com intervalo
+  de 1 s a 60 s); logs repetidos do driver silenciados e stack da tarefa do OLED 3 → 4 KB.
 
 ## 2.0.0
 

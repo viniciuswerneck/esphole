@@ -124,6 +124,7 @@ São só 4 fios, sem resistor nem outro componente:
 - No DevKit de 30 e de 38 pinos, G21 e G22 ficam do mesmo lado (o lado do `TX`/`RX`), perto do canto da placa. GND tem dos dois lados.
 - Fios de até uns 20 cm funcionam bem: o barramento roda a 100 kHz justamente para tolerar fios de jumper.
 - Se o display não acender, o log serial mostra `oled: ausente`. Confira SDA e SCL (trocados é o erro mais comum) e o endereço: módulos com o jumper em 0x3D não são reconhecidos.
+- Se a tela piscar, ficar com lixo ou apagar de vez em quando, é mau contato ou sinal fraco no I²C: use fios curtos e bem encaixados e, se possível, resistores de 4,7 kΩ de SDA e de SCL para o 3V3. O log mostra `display sem resposta no I2C` e, quando volta, `display recuperado`; o ESP tenta recuperar sozinho.
 - Sem display, o ESP Hole funciona igual; você só perde as telas.
 
 Os botões já vêm na placa: **BOOT** fica no GPIO0, e **EN** é o reset. O firmware não usa o LED, porque a maioria das placas só tem o LED de energia.
