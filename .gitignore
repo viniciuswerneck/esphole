@@ -5,3 +5,4 @@ web/*.gz
 .superpowers/
 __pycache__/
 src/secrets.h
+src/secrets.h.antigo
