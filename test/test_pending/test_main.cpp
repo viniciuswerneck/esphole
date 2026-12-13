@@ -11,12 +11,17 @@ static uint32_t seed = 1;
 static uint16_t rng() { seed = seed * 1103515245u + 12345u; return (uint16_t)(seed >> 16); }
 static uint16_t bad_rng() { static uint16_t v = 0; return (uint16_t)(v++ % 3); }   // força colisões
 
+// Picos de navegação lotavam 32 vagas; a tabela cresce sem gastar mais RAM (fica estática no .bss).
+void test_capacity_covers_bursts() { TEST_ASSERT_TRUE(PendingTable::N >= 44); }
+void test_ram_budget() { TEST_ASSERT_TRUE(sizeof(PendingTable) <= 28 * 1024); }
+void test_query_max_still_fits_long_names() { TEST_ASSERT_TRUE(PENDING_QUERY_MAX >= 12 + 255 + 4 + 11 + 12); }   // header+nome+tipo+OPT+cookie
+
 void test_alloc_unique_ids() {
     PendingTable t; std::set<uint16_t> ids;
-    for (int i = 0; i < 32; i++) { Pending* p = t.alloc(0, rng); TEST_ASSERT_NOT_NULL(p); ids.insert(p->up_id); }
-    TEST_ASSERT_EQUAL(32, ids.size());
-    TEST_ASSERT_EQUAL(32, t.used());
-    TEST_ASSERT_NULL(t.alloc(0, rng));            // 33ª: o servidor responde SERVFAIL
+    for (int i = 0; i < PendingTable::N; i++) { Pending* p = t.alloc(0, rng); TEST_ASSERT_NOT_NULL(p); ids.insert(p->up_id); }
+    TEST_ASSERT_EQUAL(PendingTable::N, ids.size());
+    TEST_ASSERT_EQUAL(PendingTable::N, t.used());
+    TEST_ASSERT_NULL(t.alloc(0, rng));            // além da capacidade: o servidor responde SERVFAIL
 }
 void test_used_peak_tracks_transient_max() {
     PendingTable t;
@@ -25,7 +30,7 @@ void test_used_peak_tracks_transient_max() {
     for (int i = 0; i < PendingTable::N; i++) { ps[i] = t.alloc(0, rng); TEST_ASSERT_NOT_NULL(ps[i]); }
     TEST_ASSERT_EQUAL(PendingTable::N, t.peak());
     for (int i = 0; i < 16; i++) t.release(ps[i]);
-    TEST_ASSERT_EQUAL(16, t.used());
+    TEST_ASSERT_EQUAL(PendingTable::N - 16, t.used());
     TEST_ASSERT_EQUAL(PendingTable::N, t.peak());   // pico não regride
     t.release(ps[16]);
     Pending* again = t.alloc(0, rng);
@@ -120,5 +125,6 @@ int main() {
     RUN_TEST(test_expire_calls_callback_after_450ms); RUN_TEST(test_failover_after_3_timeouts);
     RUN_TEST(test_success_resets_fail_count); RUN_TEST(test_retry_primary_after_60s); RUN_TEST(test_index_of);
     RUN_TEST(test_two_tries_total_under_1s);
+    RUN_TEST(test_capacity_covers_bursts); RUN_TEST(test_ram_budget); RUN_TEST(test_query_max_still_fits_long_names);
     return UNITY_END();
 }

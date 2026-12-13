@@ -7,7 +7,7 @@ static constexpr uint32_t UPSTREAM_TIMEOUT_MS = 450;
 static constexpr uint8_t MAX_TRIES = 2;
 static constexpr uint8_t FAILS_TO_SWITCH = 3;
 static constexpr uint32_t PRIMARY_RETRY_MS = 60000;
-static constexpr size_t PENDING_QUERY_MAX = 512;   // consultas reais têm < 100 bytes; maiores recebem SERVFAIL
+static constexpr size_t PENDING_QUERY_MAX = 320;   // cabe nome de 255 + EDNS/cookie; reais têm < 100 bytes; maiores recebem SERVFAIL
 
 struct PendingClient {
     uint8_t family;          // 4 = IPv4, 6 = IPv6
@@ -32,7 +32,7 @@ struct Pending {
 
 class PendingTable {
 public:
-    static constexpr int N = 32;
+    static constexpr int N = 44;      // 44 × ~630 B ≈ 27 KB: mesma RAM das antigas 32 vagas de 512 B
     Pending* alloc(uint32_t now_ms, uint16_t (*rng)());
     Pending* find(uint16_t up_id);
     void release(Pending* p) { if (p && p->used) { p->used = false; used_--; } }
