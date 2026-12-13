@@ -14,6 +14,11 @@
   piscando com brilho mínimo, mudando de lugar a cada minuto.
 - Telas novas no OLED: ícone do estado, barras de sinal Wi-Fi, bloqueios com porcentagem e
   gráfico de barras das últimas 24 h.
+- Telas do OLED redesenhadas para o display de duas cores: título na faixa amarela, conteúdo
+  na azul, ícones 16×16, letra grande suavizada (Scale2x/Scale3x), nomes bloqueados quebrados
+  nos pontos e tela de sistema com sinal e motivo do último reinício.
+- Desenho das telas em `lib/core/screens` com testes de layout no PC e prévia colorida
+  (`tools/oled_preview.py`).
 - Motivo do último reinício no painel (Sistema), em `/api/stats` (`reset_reason`,
   `reset_problem`) e no log do boot.
 

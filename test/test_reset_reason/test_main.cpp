@@ -35,6 +35,16 @@ void test_texts_are_ascii_for_oled_and_json() {   // sem acento: o OLED e o JSON
         for (const char* p = reset_reason_text(c); *p; p++) TEST_ASSERT_TRUE((unsigned char)*p >= 32 && (unsigned char)*p < 127 && *p != '"');
 }
 
+void test_short_texts_fit_system_line() {   // "Reinicio: " + texto cabe nos 21 caracteres do OLED
+    TEST_ASSERT_EQUAL_STRING("energia", reset_reason_short(1));
+    TEST_ASSERT_EQUAL_STRING("software", reset_reason_short(3));
+    TEST_ASSERT_EQUAL_STRING("travamento", reset_reason_short(4));
+    TEST_ASSERT_EQUAL_STRING("watchdog", reset_reason_short(6));
+    TEST_ASSERT_EQUAL_STRING("tensao", reset_reason_short(9));
+    TEST_ASSERT_EQUAL_STRING("?", reset_reason_short(42));
+    for (int c = -1; c < 20; c++) TEST_ASSERT_TRUE(strlen(reset_reason_short(c)) <= 11);
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_poweron_is_power_or_en);
@@ -45,5 +55,6 @@ int main(int, char**) {
     RUN_TEST(test_unknown_codes);
     RUN_TEST(test_crash_classification);
     RUN_TEST(test_texts_are_ascii_for_oled_and_json);
+    RUN_TEST(test_short_texts_fit_system_line);
     return UNITY_END();
 }

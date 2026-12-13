@@ -208,10 +208,22 @@ Abra `http://IP-do-ESP/` no navegador. Ver as informações não pede senha. Mud
 
 ### OLED
 
-As telas alternam a cada 5 s:
-1. Status com ícone ("Ativo", "Pausado", "Sem internet"…), IP, sinal do Wi‑Fi e bloqueios das últimas 24 h com porcentagem.
-2. Gráfico de barras das últimas 24 h, uma barra por hora (vazada = consultas, cheia = bloqueadas), com consultas por segundo.
-3. Último domínio bloqueado.
+As telas são feitas para o display de duas cores (faixa amarela em cima, azul embaixo): o título fica na faixa amarela e o conteúdo na azul. Funcionam também no display todo branco ou todo azul. Alternam a cada 5 s:
+1. Status com ícone (escudo = ativo, pausa, alerta, ampulheta), o estado em letra grande, IP ou detalhe (tempo de pausa, motivo), sinal do Wi‑Fi e bloqueios das últimas 24 h com porcentagem.
+2. Gráfico de barras das últimas 24 h, uma barra por hora (contorno = consultas, cheia = bloqueadas), com consultas por segundo.
+3. Último domínio bloqueado, quebrado nos pontos e rolando se for longo.
+
+<p align="center">
+  <img src="docs/img/telas.png" alt="Prévia das telas do OLED: status, gráfico de 24 horas, último bloqueado e sistema" width="560">
+</p>
+
+Para ver as telas sem a placa (o desenho fica em `lib/core/screens.cpp` e compila no PC):
+
+```bash
+mkdir -p /tmp/telas
+ESPHOLE_SCREEN_DUMP=/tmp/telas pio test -e native -f test_screens
+python3 tools/oled_preview.py /tmp/telas telas.png
+```
 
 Depois de 10 min sem uso, o display entra em **modo descanso** em vez de apagar: brilho mínimo, uma linha com o status e os bloqueios das últimas 24 h e um ponto piscando a cada segundo (se o ponto parar, o ESP travou). A linha muda de lugar a cada minuto para não marcar a tela. Um clique no BOOT volta ao normal, e o display acorda sozinho por 30 s se o Wi‑Fi ou a internet caírem.
 

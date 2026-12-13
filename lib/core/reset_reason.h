@@ -5,3 +5,5 @@
 const char* reset_reason_text(int code);
 // true para reinícios que indicam problema (travamento, watchdog, queda de tensão).
 bool reset_reason_is_problem(int code);
+// Versão curta (até 11 caracteres) para a tela de sistema do OLED.
+const char* reset_reason_short(int code);

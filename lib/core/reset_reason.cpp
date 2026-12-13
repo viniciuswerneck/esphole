@@ -16,3 +16,16 @@ const char* reset_reason_text(int code) {
 }
 
 bool reset_reason_is_problem(int code) { return code == 4 || code == 5 || code == 6 || code == 7 || code == 9; }
+
+const char* reset_reason_short(int code) {
+    switch (code) {
+        case 1: return "energia";
+        case 2: return "pino reset";
+        case 3: return "software";
+        case 4: return "travamento";
+        case 5: case 6: case 7: return "watchdog";
+        case 8: return "deep sleep";
+        case 9: return "tensao";
+        default: return "?";
+    }
+}
