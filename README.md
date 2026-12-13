@@ -205,8 +205,8 @@ Abra `http://IP-do-ESP/` no navegador. Ver as informações não pede senha. Mud
 ### OLED
 
 As telas alternam a cada 5 s:
-1. Status ("Ativo", "Pausado", "Sem internet"…) e IP.
-2. Consultas e bloqueios das últimas 24 h, com porcentagem e consultas por segundo.
+1. Status com ícone ("Ativo", "Pausado", "Sem internet"…), IP, sinal do Wi‑Fi e bloqueios das últimas 24 h com porcentagem.
+2. Gráfico de barras das últimas 24 h, uma barra por hora (vazada = consultas, cheia = bloqueadas), com consultas por segundo.
 3. Último domínio bloqueado.
 
 Depois de 10 min sem uso, o display entra em **modo descanso** em vez de apagar: brilho mínimo, uma linha com o status e os bloqueios das últimas 24 h e um ponto piscando a cada segundo (se o ponto parar, o ESP travou). A linha muda de lugar a cada minuto para não marcar a tela. Um clique no BOOT volta ao normal, e o display acorda sozinho por 30 s se o Wi‑Fi ou a internet caírem.

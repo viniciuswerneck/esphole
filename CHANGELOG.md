@@ -12,6 +12,10 @@
   `/sdcard`; sem cartão o boot segue normalmente.
 - Modo descanso do OLED: em vez de apagar após 10 min, mostra status, bloqueios e um ponto
   piscando com brilho mínimo, mudando de lugar a cada minuto.
+- Telas novas no OLED: ícone do estado, barras de sinal Wi-Fi, bloqueios com porcentagem e
+  gráfico de barras das últimas 24 h.
+- Motivo do último reinício no painel (Sistema), em `/api/stats` (`reset_reason`,
+  `reset_problem`) e no log do boot.
 
 **Melhorias**
 - Drenagem de rajadas por socket (até 16 datagramas) e forward sem cópia extra de 512 bytes.
@@ -19,6 +23,8 @@
 - `Buf` do painel detecta truncamento e responde 500 em vez de JSON inválido; nomes escapados
   com teto de tamanho no histórico/top lists.
 - Fila de eventos de estatísticas 64 → 96; recvmbox UDP 32 → 64.
+- Tabela de pendências 32 → 44 vagas com a mesma RAM (buffer por consulta 512 → 320 bytes).
+- OLED acorda na hora ao clicar no BOOT (antes podia levar até 1 s no descanso).
 
 **Correções**
 - Consistência das métricas (denominador único no snapshot, contadores separados).
