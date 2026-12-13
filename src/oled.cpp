@@ -27,12 +27,15 @@ static constexpr uint32_t SLEEP_MS = 10 * 60 * 1000, ROTATE_MS = 5000;
 static volatile uint32_t s_last_activity, s_wake_until, s_system_until, s_toast_until, s_screen_changed;
 static volatile int s_screen = 0, s_countdown = -1;
 static char s_toast[22];
-static bool s_on = true;
-static bool s_rest = false;             // modo descanso: brilho mínimo, linha que se move
+static volatile bool s_on = true;
+static volatile bool s_rest = false;             // modo descanso: brilho mínimo, linha que se move
 static constexpr uint8_t CONTRAST_FULL = 0xCF, CONTRAST_REST = 0x01;
 static constexpr uint32_t REST_MOVE_MS = 60 * 1000;
 
 static inline uint32_t ms() { return (uint32_t)(esp_timer_get_time() / 1000); }
+// Acorda a tarefa do OLED na hora (clique, aviso, contagem), sem esperar o fim do intervalo.
+static void poke() { if (s_task) xTaskNotifyGive(s_task); }
+static void wait_or_poke(uint32_t ms_) { ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(ms_)); }
 
 static esp_err_t cmd(const uint8_t* c, size_t n) {
     uint8_t buf[32];
@@ -268,7 +271,7 @@ static void oled_task(void*) {
         bool awake = (now - s_last_activity < SLEEP_MS) || (int32_t)(s_wake_until - now) > 0 || s_countdown >= 0 ||
                      net_setup_mode();
         if (!s_link.should_try(now)) {   // display travado: espera o próximo intervalo de recuperação
-            vTaskDelay(pdMS_TO_TICKS(250));
+            wait_or_poke(250);
             continue;
         }
         bool recovering = s_link.degraded();
@@ -287,7 +290,7 @@ static void oled_task(void*) {
         } else if (s_link.fail(now)) {
             ESP_LOGW(TAG, "display sem resposta no I2C (%s); tentando recuperar", esp_err_to_name(e));
         }
-        vTaskDelay(pdMS_TO_TICKS(awake ? 250 : 1000));
+        wait_or_poke(awake ? 250 : 1000);
     }
 }
 
@@ -340,14 +343,16 @@ void oled_wake(uint32_t seconds) {
     uint32_t now = ms();
     if (seconds) s_wake_until = now + seconds * 1000;
     else s_last_activity = now;
+    poke();
 }
 TaskHandle_t oled_task_handle() { return s_task; }
 bool oled_is_on() { return s_on && !s_rest; }   // no descanso, o 1º clique só acorda
-void oled_next_screen() { s_last_activity = ms(); s_screen = (s_screen + 1) % 3; s_screen_changed = ms(); s_system_until = 0; }
-void oled_show_system() { s_last_activity = ms(); s_system_until = ms() + 10000; }
-void oled_countdown(int seconds) { s_last_activity = ms(); s_countdown = seconds; }
+void oled_next_screen() { s_last_activity = ms(); s_screen = (s_screen + 1) % 3; s_screen_changed = ms(); s_system_until = 0; poke(); }
+void oled_show_system() { s_last_activity = ms(); s_system_until = ms() + 10000; poke(); }
+void oled_countdown(int seconds) { s_last_activity = ms(); s_countdown = seconds; poke(); }
 void oled_toast(const char* msg) {
     snprintf(s_toast, sizeof s_toast, "%s", msg);
     s_last_activity = ms();
     s_toast_until = ms() + 2000;
+    poke();
 }
