@@ -13,6 +13,8 @@
 #include "font6x8.h"
 #include "net.h"
 #include "rest_screen.h"
+#include "screen_math.h"
+#include "stats.h"
 #include "link_health.h"
 
 static const char* TAG = "oled";
@@ -143,28 +145,95 @@ static void ip_str(char* buf, size_t cap) {
     snprintf(buf, cap, IPSTR, IP2STR(&a));
 }
 
-static void screen_main() {
-    char ip[20], st[24];
-    header("ESP Hole");
-    ip_str(ip, sizeof ip);
-    center(18, ip);
-    center(34, status_text(st, sizeof st), 2);
+// ---------- ícones 8×8 (bit 7 = pixel da esquerda) ----------
+static const uint8_t ICON_OK[8]    = {0x18, 0x7E, 0xFF, 0xFD, 0xFB, 0xB7, 0xCF, 0x7E};   // escudo com check
+static const uint8_t ICON_PAUSE[8] = {0x00, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x00};
+static const uint8_t ICON_WARN[8]  = {0x18, 0x18, 0x3C, 0x24, 0x66, 0x42, 0xDB, 0xFF};   // triângulo com "!"
+static const uint8_t ICON_WAIT[8]  = {0x00, 0x00, 0x00, 0xDB, 0xDB, 0x00, 0x00, 0x00};   // reticências
+static const uint8_t ICON_BLOCK[8] = {0x3C, 0x42, 0xA1, 0x91, 0x89, 0x85, 0x42, 0x3C};   // círculo cortado
+
+static void fill_rect(int x, int y, int w, int h) { for (int j = 0; j < h; j++) hline(x, x + w - 1, y + j); }
+static void vline(int x, int y0, int y1) { for (int y = y0; y <= y1; y++) pixel(x, y); }
+static void icon(int x, int y, const uint8_t* rows, int scale = 1) {
+    for (int r = 0; r < 8; r++)
+        for (int c = 0; c < 8; c++)
+            if (rows[r] & (0x80 >> c)) fill_rect(x + c * scale, y + r * scale, scale, scale);
 }
 
-static void screen_counts() {
-    char a[24], b[24];
+static const uint8_t* status_icon() {
+    if (net_setup_mode() || net_state() == NetState::Connecting) return ICON_WAIT;
+    if (net_state() == NetState::Offline || !dns_health().upstream_ok) return ICON_WARN;
+    if (dns_pause_remaining()) return ICON_PAUSE;
+    if (!dns_health().bloom_ok) return ICON_WARN;
+    return ICON_OK;
+}
+
+// Sinal do Wi-Fi: 4 barras crescentes no canto superior direito.
+static void wifi_bars(int x, int y_bottom) {
+    int n = rssi_bars(net_rssi());
+    for (int i = 0; i < 4; i++) {
+        int h = 2 + i * 2;
+        if (i < n) fill_rect(x + i * 4, y_bottom - h + 1, 3, h);
+        else pixel(x + i * 4 + 1, y_bottom);   // barra apagada vira um ponto na base
+    }
+}
+
+static void screen_main() {
+    char ip[20], st[24], l[32];
+    text(0, 0, "ESP Hole");
+    wifi_bars(113, 7);
+    hline(0, 127, 10);
+    const char* status = status_text(st, sizeof st);
+    icon(0, 15, status_icon(), 2);   // 16×16
+    if (text_width(status, 2) <= 108) text(20, 16, status, 2);
+    else text(20, 20, status);       // textos longos ("Sem internet") em fonte normal
+    ip_str(ip, sizeof ip);
+    text(20, 35, ip);
     xSemaphoreTake(g_stats_mu, portMAX_DELAY);
+    uint32_t q = g_stats.day_queries(), bl = g_stats.day_blocked();
+    xSemaphoreGive(g_stats_mu);
+    hline(0, 127, 48);
+    icon(0, 54, ICON_BLOCK);
+    snprintf(l, sizeof l, "%u bloqueados", (unsigned)bl);
+    text(11, 55, l);
+    snprintf(l, sizeof l, "%u%%", (unsigned)percent(bl, q));
+    text(128 - text_width(l), 55, l);
+}
+
+// Gráfico das últimas 24 h: barra vazada = consultas, parte cheia = bloqueadas.
+static void screen_chart() {
+    uint32_t qv[Stats::HOURS], bv[Stats::HOURS];
+    xSemaphoreTake(g_stats_mu, portMAX_DELAY);
+    const HourBucket* hb = g_stats.hours();
+    for (int i = 0; i < Stats::HOURS; i++) { qv[i] = hb[i].q; bv[i] = hb[i].b; }
     uint32_t q = g_stats.day_queries(), bl = g_stats.day_blocked(), qps = g_stats.qps();
     xSemaphoreGive(g_stats_mu);
-    header("Ultimas 24 h");
-    snprintf(a, sizeof a, "Consultas  %u", (unsigned)q);
-    snprintf(b, sizeof b, "Bloqueadas %u", (unsigned)bl);
-    text(0, 16, a);
-    text(0, 28, b);
-    snprintf(a, sizeof a, "%u%%", q ? (unsigned)((bl * 100ULL) / q) : 0u);
-    text(0, 44, a, 2);
-    snprintf(b, sizeof b, "%u/s", (unsigned)qps);
-    text(128 - text_width(b), 52, b);
+    char a[24];
+    text(0, 0, "Ultimas 24 h");
+    snprintf(a, sizeof a, "%u%% bloq", (unsigned)percent(bl, q));
+    text(128 - text_width(a), 0, a);
+    hline(0, 127, 10);
+    constexpr int TOP = 13, H = 38, BASE = TOP + H;   // área do gráfico: y 13..50
+    uint8_t hq[Stats::HOURS], hbk[Stats::HOURS];
+    bar_heights(qv, Stats::HOURS, H, hq);
+    uint32_t mx = 0;
+    for (int i = 0; i < Stats::HOURS; i++) if (qv[i] > mx) mx = qv[i];
+    bar_heights_scaled(bv, Stats::HOURS, H, mx, hbk);
+    for (int i = 0; i < Stats::HOURS; i++) {
+        int x = 4 + i * 5;
+        if (hq[i]) {
+            int top = BASE - hq[i];
+            hline(x, x + 3, top);
+            vline(x, top, BASE - 1);
+            vline(x + 3, top, BASE - 1);
+        }
+        if (hbk[i]) fill_rect(x, BASE - hbk[i], 4, hbk[i]);
+    }
+    hline(0, 127, BASE);
+    snprintf(a, sizeof a, "%u consultas", (unsigned)q);
+    text(0, 56, a);
+    snprintf(a, sizeof a, "%u/s", (unsigned)qps);
+    text(128 - text_width(a), 56, a);
 }
 
 static void screen_last_blocked() {
@@ -173,6 +242,7 @@ static void screen_last_blocked() {
     snprintf(name, sizeof name, "%s", g_stats.last_blocked());
     xSemaphoreGive(g_stats_mu);
     header("Ultimo bloqueado");
+    icon(119, 0, ICON_BLOCK);
     if (!name[0]) { center(30, "nenhum ainda"); return; }
     // até 3 linhas de 21 caracteres; se passar, rola
     size_t len = strlen(name), per = 21;
@@ -229,7 +299,7 @@ static esp_err_t render() {
         if (now - s_screen_changed >= ROTATE_MS) { s_screen = (s_screen + 1) % 3; s_screen_changed = now; }
         switch (s_screen) {
             case 0: screen_main(); break;
-            case 1: screen_counts(); break;
+            case 1: screen_chart(); break;
             default: screen_last_blocked(); break;
         }
     }
