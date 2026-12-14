@@ -1,5 +1,14 @@
 # Changelog
 
+## Não lançado
+
+**Corrigido**
+- Pausar ou reativar o bloqueio pelo painel agora muda o OLED na hora: a tarefa do display é
+  acordada e vai direto para a tela de status ("Pausado, volta em …" ou "Ativo"), acendendo o
+  display por 30 s mesmo no modo descanso. Vale também para o clique duplo e para o fim
+  automático da pausa. Enquanto pausado, a rotação para na tela de status (o clique ainda troca
+  de tela). Lógica em `lib/core/carousel`, com testes no PC.
+
 ## 2.1.0 — 2026-12-12
 
 **Novo**
