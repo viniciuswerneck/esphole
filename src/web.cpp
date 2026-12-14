@@ -321,6 +321,7 @@ static esp_err_t h_pause(httpd_req_t* r) {
     int m = atoi(v);
     if (m < 0 || m > 24 * 60) m = 0;
     dns_pause((uint32_t)m * 60);
+    oled_pause_changed();   // o OLED mostra "Pausado"/"Ativo" na hora, sem esperar o próximo ciclo
     return send_text(r, "200 OK", "ok");
 }
 

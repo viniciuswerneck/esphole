@@ -9,6 +9,7 @@
 #include "freertos/task.h"
 #include "esp_netif_ip_addr.h"
 #include "app.h"
+#include "carousel.h"
 #include "dns_server.h"
 #include "oled_gfx.h"
 #include "reset_reason.h"
@@ -27,8 +28,11 @@ static uint8_t s_fb[1 + 1024];          // 0x40 + 128x64/8
 static uint8_t* const fb = s_fb + 1;
 
 static constexpr uint32_t SLEEP_MS = 10 * 60 * 1000, ROTATE_MS = 5000;
-static volatile uint32_t s_last_activity, s_wake_until, s_system_until, s_toast_until, s_screen_changed;
-static volatile int s_screen = 0, s_countdown = -1;
+static volatile uint32_t s_last_activity, s_wake_until, s_system_until, s_toast_until;
+static volatile int s_countdown = -1;
+static Carousel s_car;                  // só a tarefa do OLED mexe; o clique pede a troca por s_next_req
+static volatile bool s_next_req = false;
+static constexpr int SCREENS = 3;
 static char s_toast[22];
 static volatile bool s_on = true;
 static volatile bool s_rest = false;             // modo descanso: brilho mínimo, linha que se move
@@ -167,8 +171,7 @@ static esp_err_t render() {
     else if (net_setup_mode()) draw_setup(c, SETUP_SSID, g_cfg.ap_pass);
     else if ((int32_t)(s_system_until - now) > 0) screen_system(c);
     else {
-        if (now - s_screen_changed >= ROTATE_MS) { s_screen = (s_screen + 1) % 3; s_screen_changed = now; }
-        switch (s_screen) {
+        switch (s_car.screen) {
             case 0: screen_status(c); break;
             case 1: screen_chart(c); break;
             default: screen_last_blocked(c); break;
@@ -208,6 +211,12 @@ static void oled_task(void*) {
         bool bad = bad_state();
         if (bad && !was_bad) oled_wake(30);      // evento importante acende o display
         was_bad = bad;
+        if (s_next_req) { s_next_req = false; carousel_next(s_car, now, SCREENS); }
+        // Pausa ou reativação (painel, botão ou fim automático): vai para a tela de status e acende.
+        if (carousel_tick(s_car, now, dns_pause_remaining() > 0, ROTATE_MS, SCREENS)) {
+            s_system_until = 0;
+            oled_wake(30);
+        }
         bool awake = (now - s_last_activity < SLEEP_MS) || (int32_t)(s_wake_until - now) > 0 || s_countdown >= 0 ||
                      net_setup_mode();
         if (!s_link.should_try(now)) {   // display travado: espera o próximo intervalo de recuperação
@@ -272,7 +281,7 @@ bool oled_start() {
     // Mesmo com falha a tarefa sobe: ela mesma recupera o display em seguida.
     if (e != ESP_OK)
         for (uint32_t i = 0; i < LinkHealth::FAILS_TO_RECOVER; i++) s_link.fail(ms());   // já começa recuperando
-    s_last_activity = s_screen_changed = ms();
+    s_last_activity = s_car.changed_ms = ms();
     // 4096: folga para o caminho de erro do driver de I²C (em 3072 sobravam < 900 bytes).
     xTaskCreatePinnedToCore(oled_task, "oled", 4096, nullptr, 3, &s_task, 0);
     if (e == ESP_OK) ESP_LOGI(TAG, "oled: ok");
@@ -288,7 +297,9 @@ void oled_wake(uint32_t seconds) {
 }
 TaskHandle_t oled_task_handle() { return s_task; }
 bool oled_is_on() { return s_on && !s_rest; }   // no descanso, o 1º clique só acorda
-void oled_next_screen() { s_last_activity = ms(); s_screen = (s_screen + 1) % 3; s_screen_changed = ms(); s_system_until = 0; poke(); }
+void oled_next_screen() { s_last_activity = ms(); s_next_req = true; s_system_until = 0; poke(); }
+// Estado do bloqueio mudou (painel): acorda a tarefa já; ela troca para a tela de status no mesmo quadro.
+void oled_pause_changed() { poke(); }
 void oled_show_system() { s_last_activity = ms(); s_system_until = ms() + 10000; poke(); }
 void oled_countdown(int seconds) { s_last_activity = ms(); s_countdown = seconds; poke(); }
 void oled_toast(const char* msg) {
@@ -301,7 +312,7 @@ void oled_toast(const char* msg) {
 bool oled_snapshot(uint8_t* out1024, char* state, int cap) {
     if (!s_task) return false;
     memcpy(out1024, fb, 1024);
-    snprintf(state, cap, "on=%d rest=%d screen=%d degraded=%d recoveries=%u", s_on ? 1 : 0, s_rest ? 1 : 0, (int)s_screen,
+    snprintf(state, cap, "on=%d rest=%d screen=%d degraded=%d recoveries=%u", s_on ? 1 : 0, s_rest ? 1 : 0, (int)s_car.screen,
              s_link.degraded() ? 1 : 0, (unsigned)s_link.recoveries());
     return true;
 }
