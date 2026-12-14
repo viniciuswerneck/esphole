@@ -19,3 +19,10 @@ bool storage_lists_save(const char* text, size_t len);
 
 bool storage_stats_save(const Stats& s);
 bool storage_stats_load(Stats& s);
+
+#include "devices.h"
+bool storage_devices_save(const DeviceTable& t);
+bool storage_devices_load(DeviceTable& t);
+// Nome dado no painel, na NVS (namespace "devnames", chave = MAC em hexa). Nome vazio apaga.
+bool storage_device_name_get(const uint8_t mac[6], char* out, size_t cap);
+bool storage_device_name_set(const uint8_t mac[6], const char* name);

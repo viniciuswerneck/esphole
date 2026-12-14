@@ -156,3 +156,59 @@ bool storage_stats_load(Stats& s) {
     free(buf);
     return ok;
 }
+
+// ---- aparelhos na NVS ----
+bool storage_devices_save(const DeviceTable& t) {
+    size_t n = DeviceTable::saved_size();
+    uint8_t* buf = (uint8_t*)malloc(n);
+    if (!buf) return false;
+    bool ok = false;
+    if (t.save(buf, n) == n) {
+        nvs_handle_t h;
+        if (nvs_open("eh", NVS_READWRITE, &h) == ESP_OK) {
+            ok = nvs_set_blob(h, "devices", buf, n) == ESP_OK && nvs_commit(h) == ESP_OK;
+            nvs_close(h);
+        }
+    }
+    free(buf);
+    return ok;
+}
+
+bool storage_devices_load(DeviceTable& t) {
+    size_t n = DeviceTable::saved_size();
+    uint8_t* buf = (uint8_t*)malloc(n);
+    if (!buf) return false;
+    bool ok = false;
+    nvs_handle_t h;
+    if (nvs_open("eh", NVS_READONLY, &h) == ESP_OK) {
+        size_t len = n;
+        ok = nvs_get_blob(h, "devices", buf, &len) == ESP_OK && t.load(buf, len);
+        nvs_close(h);
+    }
+    free(buf);
+    return ok;
+}
+
+bool storage_device_name_get(const uint8_t mac[6], char* out, size_t cap) {
+    out[0] = 0;
+    char key[13];
+    mac_to_hex(mac, key);
+    nvs_handle_t h;
+    if (nvs_open("devnames", NVS_READONLY, &h) != ESP_OK) return false;
+    size_t len = cap;
+    bool ok = nvs_get_str(h, key, out, &len) == ESP_OK;
+    nvs_close(h);
+    if (!ok) out[0] = 0;
+    return ok;
+}
+
+bool storage_device_name_set(const uint8_t mac[6], const char* name) {
+    char key[13];
+    mac_to_hex(mac, key);
+    nvs_handle_t h;
+    if (nvs_open("devnames", NVS_READWRITE, &h) != ESP_OK) return false;
+    esp_err_t e = name[0] ? nvs_set_str(h, key, name) : nvs_erase_key(h, key);
+    bool ok = (e == ESP_OK || e == ESP_ERR_NVS_NOT_FOUND) && nvs_commit(h) == ESP_OK;
+    nvs_close(h);
+    return ok;
+}

@@ -1,4 +1,5 @@
 #include "web.h"
+#include <cctype>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
@@ -88,6 +89,17 @@ struct Buf {
         else len += (size_t)n;
     }
     void str(const char* s) { str_bounded(s, (size_t)-1); }
+    // Texto já sanitizado que pode ter acentos: bytes UTF-8 vão como estão; o resto é escapado.
+    void str_utf8(const char* s) {
+        add("\"");
+        for (; *s; s++) {
+            unsigned char c = (unsigned char)*s;
+            if (c == '"' || c == '\\') add("\\%c", c);
+            else if (c < 0x20 || c == '<' || c == '>' || c == '&' || c == 0x7F) add("\\u%04x", c);
+            else add("%c", c);
+        }
+        add("\"");
+    }
     // String JSON escapada com teto de bytes de saída (nomes podem vir de pacotes hostis e expandir 6x).
     void str_bounded(const char* s, size_t max_out) {
         add("\"");
@@ -258,6 +270,56 @@ static esp_err_t h_stats(httpd_req_t* r) {
     xSemaphoreGive(g_stats_mu);
     b.add("]}");
     return send_json(r, b);
+}
+
+// Aparelhos da rede, do que mais consultou hoje para o que menos. Nomes vêm da NVS.
+static esp_err_t h_devices(httpd_req_t* r) {
+    // Cópia só durante o pedido (1 KB): nem RAM fixa, nem stack do httpd.
+    Device* dev = (Device*)malloc(sizeof(Device) * DeviceTable::MAX);
+    if (!dev) return send_text(r, "500 Internal Server Error", "sem memoria");
+    uint32_t day = device_day(now_unix_or_uptime());
+    xSemaphoreTake(g_stats_mu, portMAX_DELAY);
+    int n = g_devices.sorted(dev, DeviceTable::MAX, day);
+    xSemaphoreGive(g_stats_mu);
+    Buf b(8192);   // 32 aparelhos; nome com escape no pior caso
+    b.add("{\"now\":%u,\"devices\":[", (unsigned)now_unix_or_uptime());
+    for (int i = 0; i < n; i++) {
+        char ip[20], mac[13] = "", name[32] = "";
+        ip_txt(dev[i].ip, ip, sizeof ip);
+        if (dev[i].has_mac) { mac_to_hex(dev[i].mac, mac); storage_device_name_get(dev[i].mac, name, sizeof name); }
+        b.add("%s{\"mac\":\"%s\",\"ip\":\"%s\",\"name\":", i ? "," : "", mac, dev[i].ip ? ip : "");
+        b.str_utf8(name);
+        b.add(",\"q\":%u,\"b\":%u,\"seen\":%u}", (unsigned)dev[i].q_today, (unsigned)dev[i].b_today, (unsigned)dev[i].last_seen);
+    }
+    b.add("]}");
+    free(dev);
+    return send_json(r, b);
+}
+
+static bool parse_mac_hex(const char* s, uint8_t mac[6]) {
+    if (strlen(s) != 12) return false;
+    for (int i = 0; i < 6; i++) {
+        char h[3] = {s[2 * i], s[2 * i + 1], 0};
+        if (!isxdigit((unsigned char)h[0]) || !isxdigit((unsigned char)h[1])) return false;
+        mac[i] = (uint8_t)strtol(h, nullptr, 16);
+    }
+    return true;
+}
+
+// Renomeia um aparelho: ?mac=aabbccddeeff&name=TV%20da%20sala (nome vazio apaga).
+static esp_err_t h_device_name(httpd_req_t* r) {
+    if (!authorized(r)) return ESP_OK;
+    char q[320], m[16], raw[128], name[32];
+    uint8_t mac[6];
+    s_form_too_long = false;
+    esp_err_t qe = httpd_req_get_url_query_str(r, q, sizeof q);
+    if (qe == ESP_ERR_HTTPD_RESULT_TRUNC) return send_text(r, "400 Bad Request", "nome grande demais");
+    if (qe != ESP_OK || !form_get(q, "mac", m, sizeof m) || !parse_mac_hex(m, mac))
+        return send_text(r, "400 Bad Request", "aparelho invalido");
+    form_get(q, "name", raw, sizeof raw);
+    if (s_form_too_long) return send_text(r, "400 Bad Request", "nome grande demais");
+    sanitize_device_name(raw, name, sizeof name);
+    return storage_device_name_set(mac, name) ? send_text(r, "200 OK", "ok") : send_text(r, "500 Internal Server Error", "falha ao gravar");
 }
 
 static esp_err_t h_recent(httpd_req_t* r) {
@@ -513,6 +575,7 @@ void web_start(bool setup_mode, BloomView* bloom) {
         {"/api/lists", HTTP_GET, h_lists_get}, {"/api/lists", HTTP_PUT, h_lists_put}, {"/api/pause", HTTP_POST, h_pause},
         {"/api/settings", HTTP_POST, h_settings}, {"/api/reboot", HTTP_POST, h_reboot}, {"/api/ota", HTTP_POST, h_ota},
         {"/api/bloom", HTTP_POST, h_bloom}, {"/api/scan", HTTP_GET, h_scan}, {"/api/setup", HTTP_POST, h_setup}, {"/api/oled", HTTP_GET, h_oled},
+        {"/api/devices", HTTP_GET, h_devices}, {"/api/devices/name", HTTP_POST, h_device_name},
     };
     for (auto& rt : routes) {
         httpd_uri_t u = {};

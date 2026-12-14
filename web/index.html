@@ -67,6 +67,9 @@ details>summary{cursor:pointer;color:var(--mut)}#msg{position:fixed;bottom:16px;
 <div class="card"><h2>Mais bloqueados</h2><table id="t_b"></table></div>
 </section>
 
+<div class="card"><div class="row" style="justify-content:space-between"><h2>Aparelhos (hoje)</h2><span class="sub">toque no nome para renomear</span></div>
+<table id="t_dev"><thead><tr><td class="sub">Aparelho</td><td class="n">Consultas</td><td class="n">Bloq.</td><td class="n">Visto</td></tr></thead><tbody></tbody></table></div>
+
 <div class="card"><div class="row" style="justify-content:space-between"><h2>Pausar bloqueio</h2><span class="sub" id="pz"></span></div>
 <div class="row"><button data-p="5">5 min</button><button data-p="30">30 min</button><button data-p="60">1 hora</button><button data-p="0" class="pri">Reativar</button></div></div>
 
@@ -136,7 +139,16 @@ function render(s){S=s;setStatus(s);$('#ver').textContent='v'+s.version;
   f.ip.value=st.static?st.ip:'';f.mask.value=st.mask;f.gw.value=st.static?st.gw:'';$('#wifi').textContent='Wi‑Fi: '+st.ssid;f._filled=true}}
 
 async function refresh(){try{render(JSON.parse(await api('/api/stats')))}catch(e){$('#hdr').className='bad';$('#status').textContent='sem conexão com o ESP'}
- if($('#d_rec').open)loadRecent()}
+ if(S&&!S.setup)loadDevices().catch(()=>{});if($('#d_rec').open)loadRecent()}
+function ago(s){return s<60?'agora':s<3600?'há '+Math.floor(s/60)+' min':s<86400?'há '+Math.floor(s/3600)+' h':'há '+Math.floor(s/86400)+' d'}
+async function loadDevices(){const r=JSON.parse(await api('/api/devices')),t=$('#t_dev').tBodies[0];t.innerHTML='';
+ if(!r.devices.length){t.insertRow().insertCell().append(el('span','nenhum aparelho ainda','sub'));return}
+ for(const d of r.devices){const tr=t.insertRow(),c=tr.insertCell();
+  const label=d.name||(d.mac?d.mac.match(/../g).join(':'):'sem MAC'),a=el('span',label,d.name?'':'sub');
+  if(d.mac){a.style.cursor='pointer';a.title='Renomear';a.onclick=()=>renameDevice(d)}c.style.wordBreak='break-word';c.append(a,el('div',d.ip,'sub'));
+  for(const v of [fmt(d.q),fmt(d.b),(r.now<1.7e9||r.now<d.seen?'—':ago(r.now-d.seen))]){const n=tr.insertCell();n.className='n';n.textContent=v}}}
+async function renameDevice(d){const n=prompt('Nome do aparelho (vazio apaga)',d.name);if(n===null)return;
+ try{await api('/api/devices/name?mac='+d.mac+'&name='+encodeURIComponent(n.trim().slice(0,24)),{method:'POST'});toast('Nome salvo');loadDevices()}catch(e){toast('Erro: '+e.message)}}
 async function loadRecent(){const r=JSON.parse(await api('/api/recent')),t=$('#t_r');t.innerHTML='';
  for(const [n,ip,k,ms] of r){const tr=t.insertRow();tr.insertCell().textContent=n;tr.insertCell().append(el('span',k,'tag '+k));const c=tr.insertCell();c.className='n';c.textContent=ip+' · '+ms+' ms'}}
 async function loadLists(){$('#lists').value=await api('/api/lists');listsLoaded=true}
