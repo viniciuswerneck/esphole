@@ -34,7 +34,7 @@ static TaskHandle_t s_stats_task = nullptr;
 
 uint32_t uptime_s() { return (uint32_t)(esp_timer_get_time() / 1000000); }
 uint32_t now_unix_or_uptime() { return net_time_valid() ? (uint32_t)time(nullptr) : uptime_s(); }
-uint32_t device_day(uint32_t now) { return net_time_valid() ? local_day(now) : now / 86400; }
+uint32_t device_day(uint32_t now) { return local_day(now); }
 
 void app_save_stats() {
     xSemaphoreTake(g_stats_mu, portMAX_DELAY);
@@ -72,7 +72,9 @@ static void log_metrics() {
 // do lwIP, por isso fica fora do mutex; só esta tarefa escreve em g_devices, então ler sem ele é seguro.
 static void record_event(const QueryEvent& e) {
     uint8_t mac[6];
-    bool counted = e.client_ip && !net_is_ap_client(e.client_ip);   // portal de configuração fica de fora
+    // Portal de configuração fica de fora. Sem a hora certa (NTP), não conta por aparelho: o relógio
+    // seria o uptime, que zeraria as contagens de hoje restauradas e misturaria horários.
+    bool counted = e.client_ip && !net_is_ap_client(e.client_ip) && net_time_valid() && e.unix_time > 1700000000u;
     bool looked = counted && g_devices.needs_mac(e.client_ip, e.unix_time);
     bool have = looked && net_mac_for_ip(e.client_ip, mac);
     xSemaphoreTake(g_stats_mu, portMAX_DELAY);

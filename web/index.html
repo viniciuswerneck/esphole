@@ -146,7 +146,7 @@ async function loadDevices(){const r=JSON.parse(await api('/api/devices')),t=$('
  for(const d of r.devices){const tr=t.insertRow(),c=tr.insertCell();
   const label=d.name||(d.mac?d.mac.match(/../g).join(':'):'sem MAC'),a=el('span',label,d.name?'':'sub');
   if(d.mac){a.style.cursor='pointer';a.title='Renomear';a.onclick=()=>renameDevice(d)}c.style.wordBreak='break-word';c.append(a,el('div',d.ip,'sub'));
-  for(const v of [fmt(d.q),fmt(d.b),ago(r.now-d.seen)]){const n=tr.insertCell();n.className='n';n.textContent=v}}}
+  for(const v of [fmt(d.q),fmt(d.b),(r.now<1.7e9||r.now<d.seen?'—':ago(r.now-d.seen))]){const n=tr.insertCell();n.className='n';n.textContent=v}}}
 async function renameDevice(d){const n=prompt('Nome do aparelho (vazio apaga)',d.name);if(n===null)return;
  try{await api('/api/devices/name?mac='+d.mac+'&name='+encodeURIComponent(n.trim().slice(0,24)),{method:'POST'});toast('Nome salvo');loadDevices()}catch(e){toast('Erro: '+e.message)}}
 async function loadRecent(){const r=JSON.parse(await api('/api/recent')),t=$('#t_r');t.innerHTML='';

@@ -14,7 +14,7 @@ extern DeviceTable g_devices;      // aparelhos da rede; protegido por g_stats_m
 extern SemaphoreHandle_t g_stats_mu;
 uint32_t uptime_s();
 uint32_t now_unix_or_uptime();
-uint32_t device_day(uint32_t now);   // dia local (com NTP) ou do uptime
+uint32_t device_day(uint32_t now);   // dia local (UTC−3) de um horário unix
 void app_save_stats();             // grava estatísticas na NVS (usa o mutex)
 void app_restart();                // salva estatísticas e reinicia
 TaskHandle_t stats_task_handle();

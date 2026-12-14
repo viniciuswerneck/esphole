@@ -160,6 +160,31 @@ void test_sanitize_keeps_utf8_whole() {   // "ã" = 2 bytes: o corte em 24 não 
     TEST_ASSERT_EQUAL_STRING("12345678901234567890123", out);
 }
 
+void test_older_day_never_resets_counts() {   // reinício: dados restaurados não são zerados por um dia "anterior"
+    DeviceTable t;
+    for (int i = 0; i < 3; i++) t.record(IP1, MAC_A, false, 10, DAY);
+    t.record(IP1, MAC_A, false, 20, 0);
+    Device d[DeviceTable::MAX];
+    t.sorted(d, DeviceTable::MAX, DAY);
+    TEST_ASSERT_EQUAL_UINT32(4, d[0].q_today);
+    TEST_ASSERT_EQUAL_INT(1, t.sorted(d, DeviceTable::MAX, 0));
+    TEST_ASSERT_EQUAL_UINT32(4, d[0].q_today);   // olhar com um dia anterior também não zera
+}
+
+void test_ip_only_row_merges_into_known_mac() {   // aparelho conhecido trocou de IP e a 1ª busca do MAC falhou
+    DeviceTable t;
+    t.record(IP1, MAC_A, true, 10, DAY);
+    t.record(IP2, nullptr, true, 20, DAY);
+    t.record(IP2, nullptr, false, 21, DAY);
+    t.record(IP2, MAC_A, false, 40, DAY);
+    TEST_ASSERT_EQUAL_INT(1, t.size());
+    Device d[DeviceTable::MAX];
+    t.sorted(d, DeviceTable::MAX, DAY);
+    TEST_ASSERT_EQUAL_UINT32(4, d[0].q_today);
+    TEST_ASSERT_EQUAL_UINT32(2, d[0].b_today);
+    TEST_ASSERT_EQUAL_UINT32(IP2, d[0].ip);
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_counts_by_device);
@@ -175,5 +200,7 @@ int main(int, char**) {
     RUN_TEST(test_local_day);
     RUN_TEST(test_sanitize_name);
     RUN_TEST(test_sanitize_keeps_utf8_whole);
+    RUN_TEST(test_older_day_never_resets_counts);
+    RUN_TEST(test_ip_only_row_merges_into_known_mac);
     return UNITY_END();
 }

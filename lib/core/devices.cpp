@@ -37,13 +37,24 @@ void DeviceTable::record(uint32_t ip, const uint8_t* mac, bool blocked, uint32_t
         }
         d->mac_checked = now;
         // O IP agora é deste aparelho: tira de quem o tinha antes (o roteador reaproveita IPs).
-        for (int i = 0; i < n_; i++) if (&dev_[i] != d && dev_[i].ip == ip) dev_[i].ip = 0;
+        // Uma linha só com IP era este mesmo aparelho antes de o MAC aparecer: junta e apaga.
+        for (int i = 0; i < n_; i++) {
+            Device& o = dev_[i];
+            if (&o == d || o.ip != ip) continue;
+            if (o.has_mac) { o.ip = 0; continue; }
+            if (o.day == d->day) { d->q_today += o.q_today; d->b_today += o.b_today; }
+            else if (o.day > d->day) { d->day = o.day; d->q_today = o.q_today; d->b_today = o.b_today; }
+            Device* last = &dev_[--n_];
+            if (d == last) d = &o;   // a linha do aparelho muda de lugar
+            o = *last;
+            i--;
+        }
     } else {
         d = by_ip(ip);
         if (!d) d = slot(now);
     }
     d->ip = ip;
-    if (d->day != day) { d->day = day; d->q_today = d->b_today = 0; }
+    if (day > d->day) { d->day = day; d->q_today = d->b_today = 0; }   // dia só avança: reinício não zera
     d->q_today++;
     if (blocked) d->b_today++;
     d->last_seen = now;
@@ -63,7 +74,7 @@ int DeviceTable::sorted(Device* out, int max, uint32_t day) const {
     int k = 0;
     for (int i = 0; i < n_; i++) {   // inserção ordenada, mantendo só os max primeiros
         Device d = dev_[i];
-        if (d.day != day) d.q_today = d.b_today = 0;
+        if (d.day < day) d.q_today = d.b_today = 0;
         int j = k < max ? k++ : max;
         while (j > 0 && out[j - 1].q_today < d.q_today) { if (j < max) out[j] = out[j - 1]; j--; }
         if (j < max) out[j] = d;
