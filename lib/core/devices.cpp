@@ -104,10 +104,16 @@ void mac_to_hex(const uint8_t mac[6], char out[13]) {
 
 size_t sanitize_device_name(const char* name, char* out, size_t cap) {
     size_t k = 0;
-    for (const char* p = name; *p && k < 24 && k + 1 < cap; p++) {
+    const char* p = name;
+    for (; *p && k < 24 && k + 1 < cap; p++) {
         unsigned char c = (unsigned char)*p;
         if (c < 0x20 || c == 0x7F || c == '"' || c == '\\' || c == '<' || c == '>') continue;
         out[k++] = (char)c;
+    }
+    // Cortou no meio de um caractere UTF-8 (acentos): tira o pedaço que ficou.
+    if (((unsigned char)*p & 0xC0) == 0x80) {
+        while (k && ((unsigned char)out[k - 1] & 0xC0) == 0x80) k--;
+        if (k && (unsigned char)out[k - 1] >= 0xC0) k--;
     }
     out[k] = 0;
     return k;

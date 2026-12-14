@@ -26,6 +26,7 @@ static const char* TAG = "main";
 
 Config g_cfg;
 Stats g_stats;
+DeviceTable g_devices;
 SemaphoreHandle_t g_stats_mu;
 static BloomView g_bloom;
 static QueueHandle_t g_stats_q;
@@ -33,12 +34,14 @@ static TaskHandle_t s_stats_task = nullptr;
 
 uint32_t uptime_s() { return (uint32_t)(esp_timer_get_time() / 1000000); }
 uint32_t now_unix_or_uptime() { return net_time_valid() ? (uint32_t)time(nullptr) : uptime_s(); }
+uint32_t device_day(uint32_t now) { return net_time_valid() ? local_day(now) : now / 86400; }
 
 void app_save_stats() {
     xSemaphoreTake(g_stats_mu, portMAX_DELAY);
     bool ok = storage_stats_save(g_stats);
+    bool dev_ok = storage_devices_save(g_devices);
     xSemaphoreGive(g_stats_mu);
-    ESP_LOGI(TAG, "estatisticas %s", ok ? "salvas" : "NAO salvas");
+    ESP_LOGI(TAG, "estatisticas %s, aparelhos %s", ok ? "salvas" : "NAO salvas", dev_ok ? "salvos" : "NAO salvos");
 }
 
 void app_restart() {
@@ -65,6 +68,23 @@ static void log_metrics() {
              task_stack_wm(dns_task_handle()), task_stack_wm(s_stats_task), task_stack_wm(oled_task_handle()));
 }
 
+// Conta uma consulta nas estatísticas e no aparelho de origem. A busca do MAC passa pela tarefa
+// do lwIP, por isso fica fora do mutex; só esta tarefa escreve em g_devices, então ler sem ele é seguro.
+static void record_event(const QueryEvent& e) {
+    uint8_t mac[6];
+    bool counted = e.client_ip && !net_is_ap_client(e.client_ip);   // portal de configuração fica de fora
+    bool looked = counted && g_devices.needs_mac(e.client_ip, e.unix_time);
+    bool have = looked && net_mac_for_ip(e.client_ip, mac);
+    xSemaphoreTake(g_stats_mu, portMAX_DELAY);
+    g_stats.record(e);
+    if (counted) {
+        if (looked && !have) g_devices.mac_lookup_failed(e.client_ip, e.unix_time);
+        g_devices.record(e.client_ip, have ? mac : nullptr, e.outcome == Outcome::Blocked, e.unix_time,
+                         device_day(e.unix_time));
+    }
+    xSemaphoreGive(g_stats_mu);
+}
+
 // Núcleo 0: consome eventos do DNS, vira a hora e grava a cada 15 min.
 static void stats_task(void*) {
     esp_task_wdt_add(nullptr);
@@ -76,11 +96,11 @@ static void stats_task(void*) {
         bool got = xQueueReceive(g_stats_q, &e, pdMS_TO_TICKS(1000)) == pdTRUE;
         xSemaphoreTake(g_stats_mu, portMAX_DELAY);
         g_stats.tick_hour(now_unix_or_uptime() / 3600);
-        if (got) {
-            g_stats.record(e);
-            while (xQueueReceive(g_stats_q, &e, 0) == pdTRUE) g_stats.record(e);
-        }
         xSemaphoreGive(g_stats_mu);
+        if (got) {
+            record_event(e);
+            while (xQueueReceive(g_stats_q, &e, 0) == pdTRUE) record_event(e);
+        }
         dns_set_setup_mode(net_setup_mode());
         net_poll();
         if (!app_valid && uptime_s() >= 60 && dns_health().alive) {   // 60 s vivo com DNS rodando
@@ -115,6 +135,7 @@ extern "C" void app_main(void) {
     config_load(g_cfg);
     g_stats_mu = xSemaphoreCreateMutex();
     if (storage_stats_load(g_stats)) ESP_LOGI(TAG, "estatisticas restauradas: %u consultas", (unsigned)g_stats.total());
+    if (storage_devices_load(g_devices)) ESP_LOGI(TAG, "aparelhos restaurados: %d", g_devices.size());
 
     if (storage_bloom_map(g_bloom))
         ESP_LOGI(TAG, "bloom: %u dominios, k=%u, m=%u bits", (unsigned)g_bloom.header().count, g_bloom.header().k,

@@ -12,6 +12,9 @@
 #include "esp_timer.h"
 #include "esp_wifi.h"
 #include "nvs.h"
+#include "esp_netif_net_stack.h"
+#include "lwip/etharp.h"
+#include "lwip/priv/tcpip_priv.h"
 
 static const char* TAG = "net";
 static volatile NetState s_state = NetState::Connecting;
@@ -211,6 +214,29 @@ bool net_ip6(char* out, size_t cap) {
 }
 bool net_time_valid() { return time(nullptr) > 1700000000; }
 void net_enter_setup() { config_erase_wifi(); esp_restart(); }
+// O core locking do lwIP está desligado: a tabela ARP só pode ser lida pela tarefa do lwIP.
+struct MacCall { tcpip_api_call_data base; uint32_t ip; uint8_t* mac; bool ok; netif* nif; };
+static err_t mac_call(tcpip_api_call_data* d) {
+    MacCall* c = (MacCall*)d;
+    ip4_addr_t ip;
+    ip.addr = c->ip;
+    eth_addr* eth = nullptr;
+    const ip4_addr_t* found = nullptr;
+    c->ok = etharp_find_addr(c->nif, &ip, &eth, &found) >= 0 && eth;
+    if (c->ok) memcpy(c->mac, eth->addr, 6);
+    return ERR_OK;
+}
+bool net_mac_for_ip(uint32_t ip, uint8_t mac[6]) {
+    if (!s_sta || !ip) return false;
+    MacCall c = {};
+    c.ip = ip;
+    c.mac = mac;
+    c.nif = (netif*)esp_netif_get_netif_impl(s_sta);
+    if (!c.nif) return false;
+    tcpip_api_call(mac_call, &c.base);
+    return c.ok;
+}
+
 bool net_is_ap_client(uint32_t ip) { const uint8_t* b = (const uint8_t*)&ip; return b[0] == 192 && b[1] == 168 && b[2] == 4; }
 int net_rssi() {
     wifi_ap_record_t ap;

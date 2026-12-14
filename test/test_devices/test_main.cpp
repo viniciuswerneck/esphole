@@ -152,6 +152,14 @@ void test_sanitize_name() {
     TEST_ASSERT_EQUAL_STRING("aa0b01020304", hex);
 }
 
+void test_sanitize_keeps_utf8_whole() {   // "ã" = 2 bytes: o corte em 24 não parte o caractere
+    char out[32];
+    TEST_ASSERT_EQUAL_STRING("Quarto do Jo\xc3\xa3o", (sanitize_device_name("Quarto do Jo\xc3\xa3o", out, sizeof out), out));
+    size_t n = sanitize_device_name("12345678901234567890123\xc3\xa3", out, sizeof out);   // 23 + 2 bytes
+    TEST_ASSERT_EQUAL_size_t(23, n);
+    TEST_ASSERT_EQUAL_STRING("12345678901234567890123", out);
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_counts_by_device);
@@ -166,5 +174,6 @@ int main(int, char**) {
     RUN_TEST(test_load_rejects_bad_size);
     RUN_TEST(test_local_day);
     RUN_TEST(test_sanitize_name);
+    RUN_TEST(test_sanitize_keeps_utf8_whole);
     return UNITY_END();
 }
