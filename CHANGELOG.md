@@ -2,6 +2,14 @@
 
 ## Não lançado
 
+**Novo**
+- Estatísticas por aparelho: cartão "Aparelhos" no painel com consultas e bloqueios de hoje,
+  IP atual e visto por último, para até 32 aparelhos. Cada aparelho é reconhecido pelo MAC
+  (tabela ARP), então continua o mesmo quando o roteador troca o IP. Nome editável no painel,
+  gravado na NVS; contadores salvos junto com as estatísticas. A contagem roda na tarefa de
+  estatísticas, fora do caminho do DNS (~1 KB de RAM). Novas rotas `GET /api/devices` e
+  `POST /api/devices/name`. Lógica em `lib/core/devices`, com testes no PC.
+
 **Corrigido**
 - Pausar ou reativar o bloqueio pelo painel agora muda o OLED na hora: a tarefa do display é
   acordada e vai direto para a tela de status ("Pausado, volta em …" ou "Ativo"), acendendo o

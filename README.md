@@ -68,6 +68,7 @@ A primeira versão deste projeto atendia uma consulta por vez e travava esperand
   - consultas e bloqueios das últimas 24 h, gráfico por hora;
   - mais consultados e mais bloqueados, com botões *Bloquear* e *Liberar*;
   - consultas recentes;
+  - **aparelhos da rede**: consultas e bloqueios de hoje por aparelho, com nome que você escolhe;
   - pausa do bloqueio por 5 min, 30 min ou 1 h.
 - **Portal cativo** para configurar o Wi‑Fi pelo celular, com busca de redes e IP fixo opcional.
 - **Atualização de firmware pelo navegador**, com volta automática para a versão anterior se a nova não funcionar.
@@ -267,6 +268,8 @@ Toda escrita exige **HTTP Basic** (`admin:senha`) **e** o cabeçalho `X-ESPHole:
 |---|---|---|
 | `GET /api/stats` | não | Status, contadores, 24 h por hora, tops e configurações (sem senhas) |
 | `GET /api/recent` | não | Últimas 50 consultas |
+| `GET /api/devices` | não | Até 32 aparelhos: MAC, IP, nome, consultas e bloqueios de hoje, visto por último |
+| `POST /api/devices/name?mac=…&name=…` | sim | Dá nome a um aparelho (MAC em 12 dígitos hexa; nome vazio apaga; até 24 caracteres) |
 | `GET /api/lists` | não | Listas próprias, em texto |
 | `PUT /api/lists` | sim | Substitui as listas próprias (texto, máximo 64 KB) |
 | `POST /api/pause?min=N` | sim | Pausa por N minutos (`0` reativa) |
@@ -395,6 +398,7 @@ Algumas são de propósito, para caber num ESP32 sem PSRAM:
 - Atende por **IPv4 e IPv6** (UDP/53; o upstream continua IPv4). Para fechar o bypass por IPv6, anuncie no roteador o IPv6 do ESP como DNS: ative **RDNSS** nos Router Advertisements e/ou **DHCPv6** apontando para o endereço link-local/global do ESP (ele aparece no JSON de `/api/stats`, campo `ip6` (o painel exibe o IPv4)). Se preferir, desligue o anúncio de DNS IPv6 e use só o IPv4.
 - Respostas maiores que 1232 bytes voltam truncadas (TC), e o aparelho repete por outro caminho.
 - Não tem servidor DHCP: quem distribui o DNS é o roteador.
+- A tabela de aparelhos reconhece cada um pelo **MAC** (os IPs mudam). Só conta consultas por IPv4; celulares que trocam de MAC de tempos em tempos aparecem como aparelho novo. Guarda até 32 aparelhos: com mais, some o visto há mais tempo.
 - Uma lista só, com cerca de 520 mil domínios (limite da partição de 1984 KB).
 
 ## Créditos
