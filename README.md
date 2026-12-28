@@ -103,6 +103,7 @@ Medidos num ESP32-D0WD-V3 a 240 MHz, com o firmware `2.1.0` e a lista completa.
 | ESP32 DevKit com **ESP32-WROOM-32, 4 MB** | Qualquer placa "ESP32 DevKit V1" serve |
 | Cabo USB de dados | O conversor costuma ser CP2102 ou CH340 |
 | Display **OLED SSD1306 0,96" 128×64 I²C** (opcional) | 4 pinos (GND, VCC, SCL, SDA), endereço 0x3C; veja a ligação abaixo |
+| Caixa impressa em 3D (opcional) | STL e STEP em [`hardware/caixa/`](hardware/caixa/), com acesso aos botões BOOT e RST |
 
 ### Ligação do display
 
